@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "kind": "measured-bitwise-equivalent-wavelet-performance-refactor",
+  "fft_backend": "scipy.fftpack",
+  "padding_lengths": {
+    "1000": 1024,
+    "115200": 131072,
+    "230400": 262144
+  },
+  "old_methods": {
+    "data.py": "c84bb1323bf600fe1e3364eaf003f556fcb70293d98437b01398e0dc1dd97124",
+    "magnetic.py": "47a533d0be10fcb53cc3025e2cc45cfe380707ec694f3f3d365bb9752c16249e",
+    "resampling.py": "304fcd23f1f51109b0876ed4d4b14d7e22aaf9705c52c1512aed2c7a6e56e231",
+    "wavelets.py": "b851585ed81778e98e118be79d3c14f3decbf8b2dd4a82d8b3732ef32f29a9c1",
+    "config.py": "437dca3985183dd78d29dfedaa4fdd484dbdee61ac3a00256f8095fcc22053ed",
+    "timeseries.py": "7b2f1de0177858e844254231aa736e04ab7dc38edfc313ef2d27e5a8b485cb12",
+    "spectra.py": "1c33f669119e43432f12c0d1e6fb7e3841c247a4aababec178153e8f23d69c14",
+    "trajectory.py": "c9cdbe8ead1175c758975decf33e51cb7480089b2c946f9e0472eef826d34643",
+    "video.py": "10d0d4312a1d2b1c3c7409ef327c9d05418dde077dcc5b65499b91dc089428a3"
+  },
+  "new_methods": {
+    "data.py": "c84bb1323bf600fe1e3364eaf003f556fcb70293d98437b01398e0dc1dd97124",
+    "magnetic.py": "47a533d0be10fcb53cc3025e2cc45cfe380707ec694f3f3d365bb9752c16249e",
+    "resampling.py": "304fcd23f1f51109b0876ed4d4b14d7e22aaf9705c52c1512aed2c7a6e56e231",
+    "wavelets.py": "909ace1b3f9903a46b0a160386f53f7dd433cc6af923925a900c481845e6d9dc",
+    "config.py": "437dca3985183dd78d29dfedaa4fdd484dbdee61ac3a00256f8095fcc22053ed",
+    "timeseries.py": "7b2f1de0177858e844254231aa736e04ab7dc38edfc313ef2d27e5a8b485cb12",
+    "spectra.py": "1c33f669119e43432f12c0d1e6fb7e3841c247a4aababec178153e8f23d69c14",
+    "trajectory.py": "c9cdbe8ead1175c758975decf33e51cb7480089b2c946f9e0472eef826d34643",
+    "video.py": "10d0d4312a1d2b1c3c7409ef327c9d05418dde077dcc5b65499b91dc089428a3"
+  },
+  "versions": {
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "pycwt": "0.5.0b0",
+    "cdflib": "1.3.12",
+    "spiceypy": "8.2.0"
+  },
+  "old_snapshot": "work/calculation_optimization/baseline/oscillation",
+  "old_source_sha256": {
+    "__init__.py": "4d41159e3a20c31da5e06007b93e44356bdc0421ef649d28bff21b96b62afac9",
+    "__main__.py": "55119d4481b37781b6cde59d018d1dfca67236138c5acb9c40968d923ba47318",
+    "api.py": "ea4f99974eeb3cdc0ff1a87d703b9202f63520ab710eae4e4b9563866e246df7",
+    "cache_identity.py": "d9531e73b9647e149bc7ca35cc5c705e1310f1056901cd82962507262ae225fd",
+    "colors.py": "fdb55438d67c7b74e6b76152205deae8db3e20a3aa0507d5e17e21fc407e4368",
+    "config.py": "e13d9f77cb7a78c271364d1ab50ad89fbf5a384b4cf33cffe0e3554d9992a6d8",
+    "data.py": "f1c0a1360467363d062cf6989f6be2a028a1bc806f0b4e1f45776c3aede01878",
+    "encounters.py": "6ab05e9dd5cebcf7a1b99c46706c84b0ddc9144b62eda2e31de50d621ae9787f",
+    "magnetic.py": "61f696fe1f9ffd66aa5d73afb024b15f1bdf87b57d23b7370c1a32d04926aae0",
+    "plotting.py": "ac821c9267bb6570f79cc42cc0700de0f7056f07e825f0bdb0cf45701a20125a",
+    "rendering.py": "278dd9d9de5c3aa56706f17c2c4a446e842a574bfef13d7a5113439d689fa60b",
+    "resampling.py": "20b45cceb786a56126f68b6fa8bae983ee7b0cf215fef54f1dfc878af19f916a",
+    "spectra.py": "191b9b439bbc819cb9d466e66ef302c8968bc10af4a8680163ad1830e296be24",
+    "timeseries.py": "b9a6aff853696b13eaed6bfc840e2624526e63f64dcaa4c37dbac9aa225df65e",
+    "trajectory.py": "1fcb4d69805d643d76a5bd19b71d051c4d6d683869124025045d482078271aa0",
+    "video.py": "41f9675c96c6fb2778e61eaa32aa09f3da3b836244840f4a6cc00ef82f153c8a",
+    "wavelets.py": "9ffe6e359e07842bdec5924d1df847ef17ca48ef9e92a294b57b4788106663e2"
+  },
+  "new_wavelets_sha256": "8b7e0e1e89232e8bcc8c4c6f22a4ee557e2fd0af84eed36098bb36c7686a08b1",
+  "validation": {
+    "path": "work/calculation_optimization/equivalence_report.json",
+    "sha256": "d46e901374959ce05bcf067ce3fac541330a87283bc22e42fa388d4650aac154"
+  }
+}

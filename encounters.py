@@ -90,6 +90,25 @@ class ProductCatalog:
         self.data_dir=Path(data_dir); self.offline=offline; self.listings={}
 
     def check(self,kind,day):
+        if kind=='mag_full':
+            from .magnetic import quarter_spec
+            files=[];urls=[]
+            for hour in (0,6,12,18):
+                base,stem=quarter_spec(day+np.timedelta64(hour,'h'))
+                expected=stem+'02.cdf'
+                cached=list(self.data_dir.glob(stem+'*.cdf'))
+                if (self.data_dir/expected).exists() or (self.data_dir/'magnetic_audit'/expected).exists():name=expected
+                elif self.offline:
+                    if not cached:return dict(product=kind,day_utc=str(day),status='missing',reason='Full-cadence block not cached: '+expected)
+                    name=max((p.name for p in cached),key=lambda n:int(n.rsplit('_v',1)[1][:-4]))
+                else:
+                    if base not in self.listings:
+                        with urlopen(base,timeout=60) as response:self.listings[base]=response.read().decode()
+                    names=set(re.findall(re.escape(stem)+r'\d+\.cdf',self.listings[base]))
+                    if not names:return dict(product=kind,day_utc=str(day),status='missing',reason='No full-cadence block: '+stem)
+                    name=expected if expected in names else max(names,key=lambda n:int(n.rsplit('_v',1)[1][:-4]))
+                files.append(name);urls.append(base+name)
+            return dict(product=kind,day_utc=str(day),status='cached' if self.offline else 'published',file=files,url=urls)
         base,stem,preferred=daily_spec(kind,day)
         expected=stem+preferred+'.cdf'
         cached=list(self.data_dir.glob(stem+'*.cdf'))
@@ -166,7 +185,9 @@ def completed_receipt(path,request_key,data_dir):
 def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir=None,
         trajectory_hours=48,window_hours=4,step_minutes=5,analysis_fps=6,output_fps=30,
         context_padding_hours=2,beta_convention='author',offline=False,workers=2,
-        preflight_only=False,pilot_only=False):
+        preflight_only=False,pilot_only=False,renderer='persistent',legacy_cache_snapshot=None,
+        resume_from=None,spectrogram_color_scale='dynamic',spectrogram_percentile=99.5,
+        magnetic_product='full'):
     """Produce one video per encounter; report unavailable encounters without substitution.
 
     Default centers span +/-22 h around reconstructed perihelion rounded to the
@@ -177,6 +198,11 @@ def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir
     preflight_only checks ephemeris and daily product publication, not CDF samples.
     pilot_only renders three checkpoints per available encounter, not full videos.
     """
+    from .colors import color_settings
+    render_settings=color_settings(spectrogram_color_scale,spectrogram_percentile)
+    if magnetic_product=='reduced':raise ValueError('Reduced MAG cannot support anti-aliased 8 Hz spectra.')
+    if magnetic_product not in ('auto','reduced','full'):
+        raise ValueError('Unknown magnetic product selection.')
     numbers=encounter_numbers(encounters)
     if context_padding_hours is None:
         context_padding_hours=float(window_hours)/2
@@ -194,17 +220,38 @@ def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir
     destination.mkdir(parents=True,exist_ok=True)
     mode='preflight' if preflight_only else ('pilot' if pilot_only else 'batch')
     manifest_path=destination/f'{mode}_manifest.json'; summary_path=destination/f'{mode}_summary.csv'
-    options=dict(trajectory_hours=trajectory_hours,window_hours=window_hours,step_minutes=step_minutes,
+    options=dict(magnetic_product=magnetic_product,trajectory_hours=trajectory_hours,window_hours=window_hours,step_minutes=step_minutes,
                  analysis_fps=analysis_fps,output_fps=output_fps,context_padding_hours=context_padding_hours,
                  beta_convention=beta_convention,pilot_only=pilot_only)
     code={p.name:file_hash(p) for p in sorted(Path(__file__).parent.glob('*.py'))}
     versions={p:importlib.metadata.version(p) for p in ('numpy','scipy','matplotlib','pycwt','cdflib','spiceypy')}
     rows=[dict(encounter=f'E{number}',seed_date=ENCOUNTER_DATES[number],status='pending') for number in numbers]
+    preserved=set()
+    if resume_from is not None:
+        resume_number=encounter_numbers(resume_from)[0]
+        if resume_number not in numbers: raise ValueError('resume_from must be among requested encounters.')
+        previous=json.loads(manifest_path.read_text(encoding='utf8'))
+        if previous.get('rendering',{}).get('color_settings')!=render_settings:
+            raise ValueError('Cannot preserve completed renders when spectrogram color settings change.')
+        if previous['settings']!=options:
+            raise ValueError('Cannot preserve completed videos while changing batch scientific/playback settings.')
+        previous_rows={row['encounter']:row for row in previous['encounters']}
+        for index,number in enumerate(numbers[:numbers.index(resume_number)]):
+            label=f'E{number}'; old=previous_rows[label]
+            if old['status']=='complete':
+                receipt_path=destination/label.lower()/'batch_receipt.json'
+                receipt=json.loads(receipt_path.read_text(encoding='utf8'))
+                if completed_receipt(receipt_path,receipt['request_key'],data_dir) is None:
+                    raise ValueError(f'Cannot preserve {label}: completed output/input checksums do not match.')
+            elif not old['status'].startswith('blocked'):
+                raise ValueError(f'Cannot skip unfinished {label} when resuming.')
+            rows[index]=old; preserved.add(label)
     catalog=ProductCatalog(data_dir,offline)
     def save():
         write_json(manifest_path,dict(updated_utc=datetime.now(timezone.utc).isoformat(),
             catalog_source=CATALOG_SOURCE,catalog_retrieved='2026-09-06',settings=options,
-            code_sha256=code,versions=versions,data_dir=str(data_dir),encounters=rows))
+            code_sha256=code,versions=versions,data_dir=str(data_dir),encounters=rows,
+            rendering=dict(renderer=renderer,color_settings=render_settings,resume_from=resume_from,preserved_encounters=sorted(preserved))))
         columns=['encounter','status','perihelion_time_utc','center_start_utc','center_end_utc',
                  'frame_count','video_path','reason']
         temporary=summary_path.with_suffix('.partial.csv')
@@ -214,6 +261,7 @@ def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir
         atomic_replace(temporary,summary_path)
     save()
     for number,row in zip(numbers,rows):
+        if row['encounter'] in preserved: continue
         row['status']='checking'; save()
         print(f'E{number}: checking reconstructed perihelion and required daily products',flush=True)
         try:
@@ -227,7 +275,10 @@ def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir
             row.update(status='error',reason=f'{type(error).__name__}: {error}'); save(); continue
         try:
             row['products']=[catalog.check(kind,day) for day in required_days(row,window_hours,context_padding_hours)
-                             for kind in ('mag','spi','qtn')]
+                             for kind in (('mag_full' if magnetic_product in ('full','auto') else 'mag'),'spi','qtn')]
+            if magnetic_product=='auto':
+                row['products']=[catalog.check('mag_full',np.datetime64(p['day_utc']))
+                    if p.get('product')=='mag' and p['status'] in ('missing','unavailable') else p for p in row['products']]
             missing=[p for p in row['products'] if p['status'] in ('missing','unavailable')]
             if missing:
                 row.update(status='blocked_data',reason='Unavailable daily products: '+
@@ -244,7 +295,7 @@ def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir
             request_key=digest(dict(options=options,interval={k:row[k] for k in (
                 'encounter','center_start_utc','center_end_utc','perihelion_time_utc')},code=code,versions=versions,
                 products=[{k:p.get(k) for k in ('product','day_utc','file','url')} for p in row['products']],
-                perihelion_sources=row['perihelion_sources']))
+                perihelion_sources=row['perihelion_sources'],render_settings=render_settings))
             receipt_path=folder/('pilot_receipt.json' if pilot_only else 'batch_receipt.json')
             receipt=completed_receipt(receipt_path,request_key,data_dir)
             if receipt:
@@ -257,17 +308,24 @@ def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir
                     output_dir=folder,data_dir=data_dir,window_hours=window_hours,step_minutes=step_minutes,
                     analysis_fps=analysis_fps,output_fps=output_fps,context_padding_hours=context_padding_hours,
                     trajectory_padding_hours=window_hours/2,beta_convention=beta_convention,label=row['encounter'],
-                    perihelion_time=row['perihelion_time_utc'],offline=offline,workers=workers,pilot_only=pilot_only)
+                    perihelion_time=row['perihelion_time_utc'],offline=offline,workers=workers,pilot_only=pilot_only,
+                    renderer=renderer,legacy_cache_snapshot=legacy_cache_snapshot,
+                    magnetic_product=magnetic_product,**render_settings)
                 artifacts=[result.video_path,result.metrics_path,result.manifest_path,result.representative_path]
                 write_json(receipt_path,dict(request_key=request_key,video=result.video_path.name,
                     manifest=result.manifest_path.name,artifacts={p.name:file_hash(p) for p in artifacts}))
                 row.update(status='pilot_complete' if pilot_only else 'complete',video_path=str(result.video_path),
                            manifest_path=str(result.manifest_path),resumed_complete=False)
+            except KeyboardInterrupt:
+                row.update(status='interrupted',reason='Graceful user interruption; completed calculations/images preserved.')
+                save()
+                raise
             except Exception as error:
                 row.update(status='error',reason=f'{type(error).__name__}: {error}')
             save()
     (destination/f'{mode}_README.md').write_text(
-        'PSP encounter batch\n\nEach encounter has its own eight-panel movie and fixed scales. '
+        'PSP encounter batch\n\nEach encounter has its own eight-panel movie and fixed axes. '
+        f"Spectrogram coloring: {render_settings['spectrogram_color_scale']}; percentile: {render_settings['spectrogram_percentile']:g}. "
         'Scales are not necessarily equal across encounters. The exact reconstructed perihelion '
         'is marked; the schedule is centered on its nearest UTC step-grid time. '
         'The cyan selection reaches the beginning and end of the fixed trajectory.\n\n'
@@ -294,6 +352,12 @@ def main(argv=None):
     parser.add_argument('--context-padding-hours',type=float,default=2)
     parser.add_argument('--beta-convention',choices=['author','cdf'],default='author')
     parser.add_argument('--offline',action='store_true'); parser.add_argument('--workers',type=int,default=2)
+    parser.add_argument('--renderer',choices=['persistent','original'],default='persistent')
+    parser.add_argument('--legacy-cache-snapshot')
+    parser.add_argument('--spectrogram-color-scale',choices=['dynamic','fixed'],default='dynamic')
+    parser.add_argument('--spectrogram-percentile',type=float,default=99.5)
+    parser.add_argument('--magnetic-product',choices=['auto','reduced','full'],default='full')
+    parser.add_argument('--resume-from',help='Preserve verified completed encounters before this encounter')
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument('--preflight-only',action='store_true'); modes.add_argument('--pilot-only',action='store_true')
     result=generate_encounter_videos(**vars(parser.parse_args(argv)))

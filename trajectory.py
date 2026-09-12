@@ -9,6 +9,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Circle
 from .spectra import plt
 from .data import bin_mean as _bin_mean, R_SUN_KM
+from .magnetic import magnetic_mean
 
 def draw_trajectory(fig, rect, cbar_rect, t, x, y, xr, yr, vr, *, cfg, archive, limits=None):
     T1, STREAM0, STREAM1, REFERENCE = cfg.trajectory_end, cfg.start, cfg.end, cfg.reference
@@ -114,7 +115,7 @@ def compute_trajectory(inputs,cfg,archive,*,export=True):
     grid = np.arange(T0, T1, np.timedelta64(CADENCE, 's'))
     t = grid + np.timedelta64(CADENCE // 2, 's')
     vr = bin_mean(raw['spi_t'], raw['vr'], grid)
-    b = bin_mean(raw['mag_t'], raw['mag'], grid)
+    b = magnetic_mean(inputs,CADENCE,T0,T1,magnitude=True)
     # Interpolate valid QTN densities in time, as described in Section 2.2.
     sec = (raw['qtn_t'] - T0) / np.timedelta64(1, 's')
     target = (t - T0) / np.timedelta64(1, 's')

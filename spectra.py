@@ -9,7 +9,9 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import LogLocator, LogFormatterMathtext, NullFormatter
 from scipy.integrate import cumulative_trapezoid
 from .data import bin_mean
-DT = .5
+from .resampling import spectral_samples, SPECTRAL_DT, PREPROCESSING
+from .wavelets import cwt_batches
+DT = SPECTRAL_DT
 DJ = 1/12
 
 def wavelet_psd(x, dt=DT, dj=DJ):
@@ -23,15 +25,19 @@ def wavelet_psd(x, dt=DT, dj=DJ):
     power = None
     strict_power = None
     for component in x.T:
-        w, scales, f, coi, _, _ = pycwt.cwt(component, dt, dj=dj, wavelet=mother)
-        valid = coi[None, :] > scales[:, None]
-        strict = coi[None, :] > (1 / f)[:, None]
-        counts = valid.sum(axis=1)
-        strict_counts = strict.sum(axis=1)
-        p = np.divide(np.sum(np.abs(w)**2 * valid, axis=1), counts,
-                      out=np.full(len(f), np.nan), where=counts > 0) * 2 * dt
-        ps = np.divide(np.sum(np.abs(w)**2 * strict, axis=1), strict_counts,
-                       out=np.full(len(f), np.nan), where=strict_counts > 0) * 2 * dt
+        parts=[]
+        for w,scales,f,coi in cwt_batches(component,dt,dj):
+            valid = coi[None, :] > scales[:, None]
+            strict = coi[None, :] > (1 / f)[:, None]
+            counts = valid.sum(axis=1)
+            strict_counts = strict.sum(axis=1)
+            squared=np.abs(w)**2
+            p = np.divide(np.sum(squared * valid, axis=1), counts,
+                          out=np.full(len(f), np.nan), where=counts > 0) * 2 * dt
+            ps = np.divide(np.sum(squared * strict, axis=1), strict_counts,
+                           out=np.full(len(f), np.nan), where=strict_counts > 0) * 2 * dt
+            parts.append((f,p,counts,ps,strict_counts))
+        f,p,counts,ps,strict_counts=[np.concatenate(a) for a in zip(*parts)]
         power = p if power is None else power + p
         strict_power = ps if strict_power is None else strict_power + ps
     return f, power, counts / len(x), strict_power, strict_counts / len(x)
@@ -137,9 +143,9 @@ def draw(ff, pf, fs, ps, f, p, stats, fig=None, rect=None, save=True):
 
 def compute_spectrum(raw, cfg, *, export=True, samples=None):
     ROOT, START, END = cfg.output_dir, cfg.start, cfg.end
-    x = bin_mean(raw['bt'], raw['b'], DT, START, END) if samples is None else samples
+    x = spectral_samples(raw,START,END) if samples is None else samples
     if not np.isfinite(x).all():
-        raise ValueError('Selected interval has empty or invalid 0.5 s magnetic bins; review gaps before computing spectra.')
+        raise ValueError('Selected interval has empty or invalid 0.125 s filtered magnetic samples (including incomplete filter support); review gaps before computing spectra.')
     meta = dict(start_utc=str(START), end_utc_exclusive=str(END), dt_seconds=DT,
                 resampled_samples=len(x), empty_bins=0)
     ff = np.fft.rfftfreq(len(x), DT)
@@ -160,7 +166,7 @@ def compute_spectrum(raw, cfg, *, export=True, samples=None):
                   relative_error=float(abs(variance_fft/variance_time - 1)),
                   strict_fourier_period_coi=energy_stats(f, strict_p, strict_coverage))
     meta.update(method=dict(morlet_omega0=6, dj=DJ, fft_window='boxcar',
-                            resampling='UTC-aligned 0.5 s arithmetic bin means',
+                            resampling=PREPROCESSING,
                             coi_mask='pycwt_coi > wavelet_scale',
                             rectified_log_display_factor=100,
                             rectified_linear_normalization='peak'),
@@ -179,9 +185,9 @@ def compute_spectrum(raw, cfg, *, export=True, samples=None):
                delimiter=',', header='frequency_Hz,PSD_FFT_nT2_per_Hz', comments='')
     np.savetxt(ROOT / 'spectrum_fft_smoothed.csv', np.column_stack([fs, ps]),
                delimiter=',', header='mean_frequency_Hz,PSD_FFT_smoothed_nT2_per_Hz', comments='')
-    with (ROOT / 'magnetic_field_500ms.csv').open('w', newline='') as stream:
+    with (ROOT / 'magnetic_field_125ms.csv').open('w', newline='') as stream:
         writer = csv.writer(stream)
-        writer.writerow(['UTC_bin_start', 'Br_nT', 'Bt_nT', 'Bn_nT'])
+        writer.writerow(['UTC_sample_time', 'Br_nT', 'Bt_nT', 'Bn_nT'])
         for i, row in enumerate(x):
-            writer.writerow([str(START + np.timedelta64(i * 500, 'ms')), *row])
+            writer.writerow([str(START + np.timedelta64(i * 125, 'ms')), *row])
     return stats

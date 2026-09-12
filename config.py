@@ -40,6 +40,7 @@ class Config:
     trajectory_start_override: object = None
     trajectory_end_override: object = None
     reference_override: object = None
+    magnetic_product: str = 'full'
 
     @property
     def duration_seconds(self):
@@ -84,8 +85,12 @@ class Config:
 
 def make_config(start, end, output_dir=None, data_dir=None, context_padding_hours=None,
                 trajectory_padding_hours=20, formats=('png','pdf','svg'), offline=False,
-                beta_convention='author', paper_limits=None, label=None):
+                beta_convention='author', paper_limits=None, label=None, magnetic_product='full'):
     start,end=utc(start),utc(end)
+    if magnetic_product == 'reduced':
+        raise ValueError('Reduced MAG cannot support anti-aliased 8 Hz spectra; use full or auto.')
+    if magnetic_product not in ('auto','reduced','full'):
+        raise ValueError("magnetic_product must be 'auto', 'reduced', or 'full'.")
     duration=float((end-start)/np.timedelta64(1,'s'))
     if duration < 300:
         raise ValueError('The end must be at least five minutes after the start.')
@@ -114,4 +119,4 @@ def make_config(start, end, output_dir=None, data_dir=None, context_padding_hour
                   Path(data_dir).resolve() if data_dir else PROJECT/'data',padding,
                   trajectory_padding,formats,bool(offline),beta_convention,
                   bool(paper) if paper_limits is None else bool(paper_limits),
-                  ('E17' if paper else 'PSP') if label is None else str(label))
+                  ('E17' if paper else 'PSP') if label is None else str(label),magnetic_product=magnetic_product)

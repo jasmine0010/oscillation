@@ -22,10 +22,16 @@ from scipy.optimize import minimize_scalar
 from .api import _RUN_LOCK
 from .config import PROJECT, make_config, utc
 from .data import Archive, bin_mean
+from .magnetic import magnetic_mean, WEIGHTS
 from .spectra import compute_spectrum, plt
 from .timeseries import load_series, scalogram
+from .resampling import spectral_samples, SPECTRAL_DT, PREPROCESSING
+from .cache_io import save_arrays
 from .trajectory import compute_trajectory
 from .plotting import plot_figure
+from .cache_identity import science_identity, find_compatible_caches, import_calculation
+from .rendering import PersistentRenderer
+from .colors import color_settings, invariant_axes
 
 
 @dataclass(frozen=True)
@@ -89,11 +95,13 @@ def write_json(path,value):
 
 def trim_raw(raw,start,end):
     result={}
-    for time_key,fields in [('bt',['b']),('st',['v','temp','tensor','scv','spi_r']),('qt',['ne'])]:
+    for time_key,fields in [('spectral_t',['spectral_b']),('bt',['b']),('st',['v','temp','tensor','scv','spi_r']),('qt',['ne'])]:
+        if time_key not in raw:continue
         times=raw[time_key]
         # Keep surrounding QTN observations for interpolation across a boundary.
         lo=max(0,np.searchsorted(times,start)-1)
         hi=min(len(times),np.searchsorted(times,end,side='right')+1)
+        if time_key=='bt':fields=fields+[k for k in WEIGHTS if k in raw]
         for key in [time_key,*fields]: result[key]=raw[key][lo:hi]
     return result
 
@@ -119,7 +127,7 @@ def frame_metrics(cfg,series,half,spectrum):
                 fraction_M_A_below_one=float(np.mean(ma[valid]<1)) if valid.any() else None,
                 valid_M_A_samples=int(valid.sum()),selected_plasma_samples=int(selected.sum()),
                 min_R_Rsun=float(np.nanmin(series['R'][selected])),
-                missing_context_magnetic_bins=int((~np.isfinite(half).all(axis=1)).sum()),
+                spectral_spacing_seconds=SPECTRAL_DT,missing_context_magnetic_bins=int((~np.isfinite(half).all(axis=1)).sum()),
                 missing_context_density_bins=int((~np.isfinite(series['ne'])).sum()),
                 spectrum_available=spectrum is not None,scalogram_available=bool(np.isfinite(half).all()))
     if spectrum is not None:
@@ -134,7 +142,7 @@ def frame_metrics(cfg,series,half,spectrum):
 def calculate_frame(raw,cfg,archive):
     subset=trim_raw(raw,cfg.context_start-np.timedelta64(1,'h'),cfg.context_end+np.timedelta64(1,'h'))
     series,half,meta=load_series(subset,cfg,archive,export=False,strict=False)
-    selected=bin_mean(subset['bt'],subset['b'],.5,cfg.start,cfg.end)
+    selected=spectral_samples(subset,cfg.start,cfg.end)
     spectral=None
     if np.isfinite(selected).all():
         try:
@@ -156,7 +164,7 @@ def save_calculation(path,payload,key):
     metadata['spectrum_stats']=None if payload['spectrum'] is None else payload['spectrum']['stats']
     metadata['spectrum_meta']=None if payload['spectrum'] is None else payload['spectrum']['meta']
     temporary=path.with_suffix('.partial.npz')
-    np.savez_compressed(temporary,**arrays); temporary.replace(path)
+    save_arrays(temporary,arrays); temporary.replace(path)
     write_json(path.with_suffix('.json'),dict(key=key,sha256=file_hash(path),**metadata))
 
 
@@ -211,9 +219,10 @@ def update_spectral_limits(limits,payload):
     spectrum=payload['spectrum']
     if spectrum is not None:
         f,p=spectrum['f'],spectrum['p']
-        good=f>=limits['frequency'][0]
-        reliable=f>=spectrum['stats']['coi50_grid_cutoff_hz']
-        values=np.r_[spectrum['pf'][1:],p[good],100*f[reliable]*p[reliable]]
+        good=(f>=limits['frequency'][0])&(f<=limits['frequency'][1])
+        reliable=good&(f>=spectrum['stats']['coi50_grid_cutoff_hz'])
+        fft_visible=(spectrum['ff']>=limits['frequency'][0])&(spectrum['ff']<=limits['frequency'][1])
+        values=np.r_[spectrum['pf'][fft_visible],p[good],100*f[reliable]*p[reliable]]
         limits['spectrum']=extend_range(limits['spectrum'],values,True)
     wl=payload['wavelet']
     if wl is not None:
@@ -297,7 +306,10 @@ def find_perihelion(archive,start,end):
 def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,output_fps=30,
                    output_dir=None,data_dir=None,offline=False,context_padding_hours=None,
                    trajectory_padding_hours=12,beta_convention='author',label='PSP',
-                   perihelion_time=None,pilot_centers=None,pilot_only=False,workers=2):
+                   perihelion_time=None,pilot_centers=None,pilot_only=False,workers=2,
+                   renderer='persistent',legacy_cache_snapshot=None,
+                   spectrogram_color_scale='dynamic',spectrogram_percentile=99.5,
+                   magnetic_product='full'):
     """Generate an H.264 video for inclusive analysis-window center times.
 
     Defaults: four-hour windows, five-minute steps, eight-hour scrolling context,
@@ -308,7 +320,10 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
     selected checkpoints with provisional spectral scales; the full run freezes
     scales after scanning every window. Caches are shared between pilot/full runs.
     """
+    render_settings=color_settings(spectrogram_color_scale,spectrogram_percentile)
     centers=schedule(start,end,step_minutes)
+    if renderer not in ('persistent','original'):
+        raise ValueError("renderer must be 'persistent' or 'original'.")
     if not isinstance(workers,int) or workers<1:
         raise ValueError('workers must be a positive integer.')
     if any(not isinstance(x,int) or x<=0 for x in [analysis_fps,output_fps]) or output_fps%analysis_fps:
@@ -326,12 +341,14 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
     reference=tr0.astype('datetime64[D]')+np.timedelta64(int(math.ceil(float((tr0-tr0.astype('datetime64[D]'))/np.timedelta64(1,'h'))/8))*8,'h')
     configs=[replace(make_config(c-half,c+half,output_dir=destination,data_dir=data_dir,
                     context_padding_hours=context_padding_hours,trajectory_padding_hours=0,formats=('png',),
-                    offline=offline,beta_convention=beta_convention,paper_limits=True,label=label),
+                    offline=offline,beta_convention=beta_convention,paper_limits=True,label=label,
+                    magnetic_product=magnetic_product),
                     trajectory_start_override=tr0,trajectory_end_override=tr1,reference_override=reference) for c in centers]
     aggregate=replace(configs[0],end=configs[-1].end)
     encoder=resolve_encoder()
     with _RUN_LOCK,plt.rc_context():
         archive=Archive(aggregate)
+        persistent=None
         try:
             began=time.monotonic()
             print(f'Preflight: {len(centers)} windows; {centers[0]} to {centers[-1]} UTC',flush=True)
@@ -349,12 +366,19 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
                           context_padding_hours=configs[0].context_padding_seconds/3600,
                           trajectory_start_utc=str(tr0),trajectory_end_utc=str(tr1),
                           label=label,beta_convention=beta_convention,perihelion_time_utc=str(peri) if peri is not None else None,
-                          versions=versions,size=[2800,2016])
+                          versions=versions,size=[2800,2016],magnetic_product=magnetic_product,
+                          magnetic_product_selected=archive.magnetic_metadata['product'],
+                          spectral_preprocessing=PREPROCESSING)
             code={p.name:file_hash(p) for p in sorted(Path(__file__).parent.glob('*.py'))}
-            key=digest(dict(settings=settings,sources=sources,code=code))
+            identity=science_identity(settings,sources)
+            key=digest(identity)
             cache=PROJECT/'work'/'video_cache'/key[:24]
+            donors=find_compatible_caches(cache.parent,identity,aggregate.data_dir,legacy_cache_snapshot)
             cache.mkdir(parents=True,exist_ok=True); destination.mkdir(parents=True,exist_ok=True)
-            write_json(cache/'settings.json',dict(settings=settings,sources=sources,code=code,key=key))
+            write_json(cache/'settings.json',dict(settings=settings,sources=sources,code=code,key=key,science_identity=identity))
+            write_json(cache/'migration_provenance.json',dict(science_identity=identity,
+                verified_donors=[dict(directory=str(p),key=k) for p,k in donors],
+                legacy_snapshot=str(legacy_cache_snapshot) if legacy_cache_snapshot else None))
             checkpoints={0,len(centers)-1,len(centers)//2}
             if pilot_centers:
                 for point in pilot_centers:
@@ -366,6 +390,8 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
             def get_calculation(index):
                 path=cache/f'calculation_{index:05d}.npz'
                 payload=load_calculation(path,key)
+                if payload is None:
+                    payload=import_calculation(donors,index,cache,key,load_calculation,write_json)
                 reused=payload is not None
                 if payload is None:
                     payload=calculate_frame(raw,configs[index],positions)
@@ -387,7 +413,11 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
                         if following is not None: pending.add(pool.submit(get_calculation,following))
             rows=[rows_by_index[index] for index in indices]
             limits=freeze_ticks(limits)
-            style_key=digest(dict(calculations=key,limits=limits,pilot=pilot_only))
+            style_key=digest(dict(calculations=key,limits=limits,pilot=pilot_only,frame_indices=indices,render_settings=render_settings,
+                                 code=code,renderer=renderer,size=settings['size'],
+                                 perihelion_time=settings['perihelion_time_utc'],matplotlib=versions['matplotlib']))
+            if renderer=='persistent':
+                persistent=PersistentRenderer(archive,trajectory,limits,peri,**render_settings)
             frames=cache/('pilot_frames' if pilot_only else 'frames'); frames.mkdir(exist_ok=True)
             axes_reference=None; render_reused=0
             for sequence,(index,row) in enumerate(zip(indices,rows)):
@@ -396,7 +426,7 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
                 if png.exists() and record.exists():
                     try:
                         old=json.loads(record.read_text())
-                        if old['style_key']==style_key and old['sha256']==file_hash(png): info=old
+                        if old['style_key']==style_key and old['frame_index']==index and old['sha256']==file_hash(png): info=old
                     except (ValueError,KeyError): pass
                 if info is None:
                     payload=load_calculation(cache/f'calculation_{index:05d}.npz',key)
@@ -404,17 +434,26 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
                     ma='unavailable' if row['median_M_A'] is None else f"{row['median_M_A']:.2f}"
                     fraction='unavailable' if row['fraction_M_A_below_one'] is None else f"{100*row['fraction_M_A_below_one']:.0f}%"
                     subtitle=f'Frame {index+1}/{len(centers)} | Median $M_A$ = {ma} | Valid time $M_A<1$: {fraction}'
-                    fig=plot_figure(configs[index],archive,payload['series'],payload['half'],payload['meta'],payload['wavelet'],
-                                    spectrum=payload['spectrum'],trajectory=trajectory,
-                                    video=dict(limits=limits,subtitle=subtitle,perihelion_time=peri),save=False)
-                    temporary=png.with_suffix('.partial.png'); fig.savefig(temporary,dpi=160,facecolor='white'); temporary.replace(png)
-                    plt.close(fig)
+                    if persistent is not None:
+                        fig=persistent.render(configs[index],payload,subtitle)
+                    else:
+                        fig=plot_figure(configs[index],archive,payload['series'],payload['half'],payload['meta'],payload['wavelet'],
+                                        spectrum=payload['spectrum'],trajectory=trajectory,
+                                        video=dict(limits=limits,subtitle=subtitle,perihelion_time=peri,color_settings=render_settings),save=False)
+                    temporary=png.with_suffix('.partial.png')
+                    png_options={'pil_kwargs':{'compress_level':1}} if persistent is not None else {}
+                    fig.savefig(temporary,dpi=160,facecolor='white',**png_options); atomic_replace(temporary,png)
+                    if persistent is None: plt.close(fig)
                     info=dict(style_key=style_key,sha256=file_hash(png),frame_index=index,
-                              start_utc=str(configs[index].start),end_utc=str(configs[index].end),axes=payload['meta']['video_axes'])
+                              start_utc=str(configs[index].start),end_utc=str(configs[index].end),axes=payload['meta']['video_axes'],
+                              spectrogram_colors=payload['meta']['spectrogram_colors'])
                     write_json(record,info)
                 else: render_reused+=1
-                if axes_reference is None: axes_reference=info['axes']
-                if info['axes']!=axes_reference: raise AssertionError('Axis bounds/ticks changed between video frames.')
+                axes=invariant_axes(info['axes'])
+                if axes_reference is None: axes_reference=axes
+                if axes!=axes_reference: raise AssertionError('Axis bounds/ticks changed between video frames.')
+                for field in ('vmin','vmax','saturated_fraction'):
+                    row['spectrogram_'+field]=info['spectrogram_colors'][field]
                 if sequence%10==0 or sequence==len(indices)-1:
                     print(f'Rendered {sequence+1}/{len(indices)} frames ({render_reused} reused); elapsed {time.monotonic()-began:.1f}s',flush=True)
             name='pilot' if pilot_only else 'evolution'
@@ -429,36 +468,69 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
             manifest=destination/f'{name}_manifest.json'
             write_json(manifest,dict(settings=settings,pilot_only=pilot_only,sources=sources,code_sha256=code,
                                      cache_key=key,cache_directory=str(cache),fixed_limits=limits,fixed_axes=axes_reference,
+                                     science_identity=identity,render_style_key=style_key,renderer=renderer,render_settings=render_settings,
                                      preflight=global_meta,trajectory=trmeta,validation=verification,
+                                     magnetic_input=archive.magnetic_metadata,
                                      missing_spectrum_frames=sum(not r['spectrum_available'] for r in rows),
                                      missing_scalogram_frames=sum(not r['scalogram_available'] for r in rows),
                                      calculation_cache_hits=cached_count,render_cache_hits=render_reused,
                                      ffmpeg_command=command,video_sha256=file_hash(video_path),elapsed_seconds=time.monotonic()-began))
-            (destination/'README.md').write_text(video_methods(settings),encoding='utf8')
+            (destination/'README.md').write_text(video_methods(settings,render_settings),encoding='utf8')
             print(f'Completed {video_path} ({verification["duration_seconds"]:.2f} s)',flush=True)
             return VideoResult(video_path,destination,metrics_path,manifest,representative)
+        except KeyboardInterrupt:
+            if 'cache' in locals():
+                write_json(destination/'interruption.json',dict(label=label,cache_directory=str(cache),
+                    calculations=len(list(cache.glob('calculation_*.npz'))),
+                    images=len(list((cache/'frames').glob('*.png'))),
+                    reason='Graceful KeyboardInterrupt; active executor workers drained before cleanup.'))
+            raise
         finally:
+            if persistent is not None: persistent.close()
             archive.close()
 
 
-def video_methods(settings):
+def video_methods(settings,render_settings=None):
+    colors=color_settings(**{}) if render_settings is None else render_settings
+    coloring=(f"Spectrogram colors use a linear 0-to-{colors['spectrogram_percentile']:g}th-percentile scale per frame, "
+              "from finite nonnegative physical powers in the displayed time/period ranges of the full scrolling context, before COI shading. "
+              "Higher powers saturate visually; identical colors can represent different powers in different frames. "
+              "A zero percentile with positive power uses the positive maximum; entirely zero power uses a 0â€“1 display fallback. "
+              if colors['spectrogram_color_scale']=='dynamic' else
+              "Spectrogram colors use the previous fixed sequence-wide linear physical-power scale. ")
+    coloring+="Power arrays are unchanged, with no temporal smoothing or measurement normalization. Missing spectrograms have no numeric colorbar. Units are nTÂ²; per-frame limits and saturation fractions are recorded in metrics and image metadata."
     return f'''# PSP sliding-window video
 
 The center of each {settings['window_hours']}-hour analysis window advances by {settings['step_minutes']} minutes,
 from {settings['center_start_utc']} through {settings['center_end_utc']} UTC (inclusive).
-The right column scrolls with the context; the trajectory, axis scales, ticks, and colors remain fixed.
+The right column scrolls with the context; trajectory coloring and all measurement, spatial, frequency and period scales remain fixed.
+{coloring}
 The purple diamond and dotted vertical line mark the supplied/reconstructed perihelion, when enabled.
 
 The subtitle reports median Vr/Va and the fraction of valid five-second samples below one within the selected interval.
 This is a local plasma diagnostic, not identification of a global spherical Alfven surface. Radius alone is not used to classify it.
 
-Each FFT and Morlet-6 transform is calculated on its own selected/context window at 0.5-second cadence.
+Each FFT and Morlet-6 transform is calculated on its own selected/context window at 0.125-second cadence (8 Hz).
+Official full-resolution RTN measurements are regularized within contiguous native runs, filtered with a
+centered symmetric Kaiser FIR (3 Hz passband, 3.5 Hz cutoff, 4 Hz stopband, 90 dB design), then sampled
+on the exact UTC 8 Hz grid. No filter crosses invalid samples, native gaps, or cadence changes.
+Incomplete filter support is discarded; gaps consequently include a short filter-support margin.
+Overlapping native-file halos prevent artificial gaps at six-hour and midnight boundaries.
+Transforms are evaluated in scale batches using PyCWT with the same Morlet parameters, padding and COI.
+One-sided wavelet powers retain the physical 2*dt normalization. Nyquist is 4 Hz; the existing displayed
+frequency and period ranges are retained. Power near 3–4 Hz lies in the filter transition band.
 The scalogram displays two-second averages of physical f*PSD; the logarithmic rectified spectral curve retains
 the author's inferred factor-of-100 display offset. The right spectral axis is normalized to each window's reliable peak.
 Overlapping windows are not independent observations. No interpolation is used between analysis images.
 
 QTN density gaps are linearly interpolated between valid observations, following the paper; no extrapolation is used.
 Missing magnetic bins suppress the affected spectrum/scalogram and are counted in the metrics CSV.
+MAG selection: {settings.get('magnetic_product','reduced')}; effective product: {settings.get('magnetic_product_selected','reduced')}.
+Full is the default; auto also requires full-resolution RTN. Reduced MAG cannot support this 8 Hz pipeline.
+Full-cadence inputs retain exact component sums/counts and independent raw-magnitude sums/counts
+at 0.5 seconds, preserving raw-sample-weighted 5/60-second diagnostics. Native regularization and
+post-filter sampling interpolate only within continuous valid runs, never across magnetic gaps.
+Source, filtering and cadence changes invalidate scientific caches independently of coloring.
 Beta convention: {settings['beta_convention']}; 'author' uses TEMP/3, whereas 'cdf' uses the archived scalar TEMP directly.
 Cross-helicity retains the inferred one-hour background and one-minute energy average. These unpublished averaging details
 and the unresolved 112 s versus published 116 s midpoint difference remain documented in ../../docs/FULL_FIGURE_METHODS.md.
@@ -486,6 +558,11 @@ def main():
     parser.add_argument('--perihelion-time',help="UTC timestamp or 'auto'; omitted by default")
     parser.add_argument('--pilot-only',action='store_true'); parser.add_argument('--pilot-centers',nargs='*')
     parser.add_argument('--workers',type=int,default=2)
+    parser.add_argument('--renderer',choices=['persistent','original'],default='persistent')
+    parser.add_argument('--legacy-cache-snapshot')
+    parser.add_argument('--spectrogram-color-scale',choices=['dynamic','fixed'],default='dynamic')
+    parser.add_argument('--spectrogram-percentile',type=float,default=99.5)
+    parser.add_argument('--magnetic-product',choices=['auto','reduced','full'],default='full')
     print(generate_video(**vars(parser.parse_args())))
 
 

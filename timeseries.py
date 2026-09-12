@@ -7,6 +7,9 @@ import pycwt
 from scipy.constants import mu_0, proton_mass, elementary_charge
 from scipy.ndimage import uniform_filter1d
 from .data import bin_mean as _bin_mean, R_SUN_KM
+from .magnetic import magnetic_mean
+from .resampling import spectral_samples, SPECTRAL_DT
+from .wavelets import cwt_batches
 DT=5.0
 
 def moving_mean(x, samples):
@@ -26,9 +29,9 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
     def bin_mean(t,y,dt,begin=START,end=END):
         return _bin_mean(t,y,dt,begin,end)
     bt,b,st,velocity,temp,tensor,sc_velocity,qt,ne = [raw[k] for k in ['bt','b','st','v','temp','tensor','scv','qt','ne']]
-    half = bin_mean(bt,b,.5)
+    half = spectral_samples(raw,START,END)
     if strict and not np.isfinite(half).all():
-        raise ValueError('Context interval has invalid or empty 0.5 s magnetic bins; shorten the context or review data gaps.')
+        raise ValueError('Context interval has invalid or empty 0.125 s filtered magnetic samples (including incomplete filter support); shorten the context or review data gaps.')
     selected=(st>=START)&(st<END)&np.isfinite(temp)
     if strict and not np.any(selected):
         raise ValueError('No valid SPAN-i temperatures in the context interval.')
@@ -37,8 +40,8 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
     density = np.interp(seconds(t), seconds(qt), ne, left=np.nan, right=np.nan)
     if strict and not np.isfinite(density).all():
         raise ValueError('Valid QTN data do not bracket the full context interval; reduce context padding. Density is not extrapolated.')
-    bv = bin_mean(bt, b, DT)
-    bm = bin_mean(bt, np.linalg.norm(b,axis=1), DT)
+    bv = magnetic_mean(raw,DT,START,END)
+    bm = magnetic_mean(raw,DT,START,END,magnitude=True)
     v = bin_mean(st, velocity, DT)
     temperature = bin_mean(st, temp, DT)
     va = bm*1e-9/np.sqrt(mu_0*proton_mass*density*1e6)/1e3
@@ -55,7 +58,7 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
     contamination_period = 3*1700*r/np.abs(vphi)
     # Background from a padded interval avoids truncated hour windows on plot edges.
     pad0, pad1 = START-np.timedelta64(1,'h'), END+np.timedelta64(1,'h')
-    bp = bin_mean(bt, b, DT, pad0, pad1)
+    bp = magnetic_mean(raw,DT,pad0,pad1)
     vp = bin_mean(st, velocity, DT, pad0, pad1)
     trim = slice(720, -720)
     db = (bp-moving_mean(bp,720))[trim]*1e-9/np.sqrt(mu_0*proton_mass*density[:,None]*1e6)/1e3
@@ -87,7 +90,7 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
             writer.writerows([str(ti),*row] for ti,row in zip(t,matrix))
     sel = (t>=cfg.start)&(t<cfg.end)
     meta = dict(context_start_utc=str(START),context_end_utc_exclusive=str(END),
-                plasma_cadence_s=DT, wavelet_cadence_s=.5,
+                plasma_cadence_s=DT, wavelet_cadence_s=SPECTRAL_DT,
                 cross_helicity_background_s=3600,cross_helicity_energy_average_s=60,
                 cross_helicity_sign='positive correlation of delta_V and delta_B/sqrt(mu0*rho)',
                 cross_helicity_settings_status='inferred; exact figure settings unpublished',
@@ -99,30 +102,35 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
                 selected_median_beta_CDF_temperature=float(np.nanmedian(beta_physical[sel])),
                 selected_median_cross_helicity=float(np.nanmedian(sigma[sel])),
                 missing_5s_velocity_bins=int(np.sum(~np.isfinite(v[:,0]))),
-                missing_500ms_magnetic_bins=int(np.sum(~np.isfinite(half).all(axis=1))))
+                missing_125ms_magnetic_samples=int(np.sum(~np.isfinite(half).all(axis=1))))
     return series, half, meta
 
 
 def scalogram(half,cfg,*,cache_enabled=True):
     ROOT = cfg.output_dir
     cache=ROOT/'wavelet_scalogram_2s.npz'
-    signature=hashlib.sha256(half.tobytes()+str(cfg.context_start).encode()+b'Morlet6-dj1/12-dt0.5').hexdigest()
+    signature=hashlib.sha256(half.tobytes()+str(cfg.context_start).encode()+b'Morlet6-dj1/12-dt0.125-2dt-normalization').hexdigest()
     if cache_enabled and cache.exists():
         cached=dict(np.load(cache))
-        if str(cached.get('input_half_second_sha256','')) == signature:
+        if str(cached.get('input_125ms_sha256','')) == signature:
             return cached
     if cache_enabled:
         print('Computing context scalogram...',flush=True)
     power=None
     for component in half.T:
-        w, scales, frequency, coi, _, _ = pycwt.cwt(component,.5,dj=1/12,wavelet=pycwt.Morlet(6))
-        # 2 dt = 1 for the half-second sampling. Rectification has physical nT^2 units.
-        p=np.abs(w)**2*frequency[:,None]
+        chunks=[]
+        frequencies=[]
+        for w,scales,frequency,coi in cwt_batches(component,SPECTRAL_DT):
+            # Physical one-sided rectification includes 2*dt at every cadence.
+            p=np.abs(w)**2*(2*SPECTRAL_DT)*frequency[:,None]
+            chunks.append(p.reshape(len(frequency),-1,16).mean(axis=2))
+            frequencies.append(frequency)
+        p=np.concatenate(chunks);frequency=np.concatenate(frequencies)
         power=p if power is None else power+p
     # Only a display reduction, by averaging powers in consecutive 2-second blocks.
-    out=dict(hours=cfg.hours(cfg.context_start)+(np.arange(len(half)//4)*2+1)/3600,
-             period=1/frequency,power_nT2=power.reshape(len(frequency),-1,4).mean(axis=2).astype('float32'),
-             input_half_second_sha256=np.array(signature))
+    out=dict(hours=cfg.hours(cfg.context_start)+(np.arange(len(half)//16)*2+1)/3600,
+             period=1/frequency,power_nT2=power.astype('float32'),
+             input_125ms_sha256=np.array(signature))
     if cache_enabled:
         np.savez_compressed(cache,**out)
     return out

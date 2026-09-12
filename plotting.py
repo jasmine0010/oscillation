@@ -7,6 +7,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from .spectra import draw, plt
 from .trajectory import draw_trajectory
+from .colors import spectrogram_colors, apply_colors
 
 
 def display_time(t):
@@ -32,6 +33,9 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
     if video:
         period_max=video['limits']['period'][1]
         color_max=video['limits']['wavelet_color_max']
+        color_record=spectrogram_colors(wl,(x0,x1),video['limits']['period'],color_max,
+                                       **video.get('color_settings',{}))
+        color_max=color_record['vmax'] or 1.
     # Left boxes remain square at their previous physical size.
     width,height=17.5,12.6
     fig=Figure(figsize=(width,height))
@@ -83,7 +87,7 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
         axes.append(ax); y-=gap
     t=x0+seconds(series['t'])/3600
     ac,ad,ae,af,ag,ah=axes
-    th=x0+(np.arange(len(half))+.5)*.5/3600
+    th=x0+np.arange(len(half))*.125/3600
     for i,color in enumerate(['C0','C1','C2']):
         ac.plot(th,half[:,i],color=color,lw=.35,alpha=.48)
     ac.plot(th,np.linalg.norm(half,axis=1),color='black',lw=.45,alpha=.8)
@@ -129,6 +133,11 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
     color_ticks=video['limits']['wavelet_ticks'] if video else ([20000,40000,60000,80000] if cfg.paper_limits else None)
     cb=fig.colorbar(mesh,cax=cbax,ticks=color_ticks)
     cb.set_label(r'$P(f)\cdot f$',labelpad=6); cb.ax.tick_params(length=2,labelsize=10,pad=2)
+    if video:
+        apply_colors(mesh,cb,color_record)
+        fig._spectrogram_mappable=mesh
+        fig._spectrogram_colorbar=cb
+        meta['spectrogram_colors']=color_record
     ae.plot(t,series['V'][:,0],color='C2',lw=.45,alpha=.6,label=r'$V_{r,SPAN}$')
     ae.plot(t,series['Va'],color='C0',lw=.6,alpha=.72,label=r'$V_A$')
     ae.set(ylim=(0,740),ylabel='V [km/s]'); ae.set_yticks([0,200,400,600])

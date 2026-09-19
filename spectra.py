@@ -125,8 +125,8 @@ def draw(ff, pf, fs, ps, f, p, stats, fig=None, rect=None, save=True):
                Line2D([], [], color='k', ls='--')]
     labels = [r'$PSD_{FFT}$', r'$PSD_{FFT,\,smoothed}$', r'$f\cdot PSD_{WL}$',
               r'$PSD_{WL}$',
-              r'$1/f_{mid} = %d\ s$' % round(stats['midpoint_period_s']),
-              r'$1/f_{peak} = %d\ s$' % round(stats['peak_period_s'])]
+              r'$1/f_{mid} = %.1f\ s$' % stats['midpoint_period_s'],
+              r'$1/f_{peak} = %.1f\ s$' % stats['peak_period_s']]
     ax.legend(handles, labels, loc='lower left', fontsize=9, framealpha=.83,
               edgecolor='.8', borderpad=.4, labelspacing=.3, handlelength=2)
     twin.legend([Patch(facecolor='.65', alpha=.15), Patch(facecolor='C2', alpha=.09),

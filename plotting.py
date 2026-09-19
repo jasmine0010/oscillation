@@ -14,7 +14,56 @@ def display_time(t):
     return str(t.astype('datetime64[m]')).replace('T',' ')
 
 
-def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,video=None,save=True):
+def draw_scalogram_panel(fig,ad,cfg,wl,series,t,stats,*,x0,x1,s0,s1,period_max,color_max,video,meta,color_record=None):
+    """Shared animation/standalone spectrogram artists; stats=None hides period lines."""
+    if wl is not None:
+        mesh=ad.pcolormesh(wl['hours'],wl['period'],wl['power_nT2'],cmap='coolwarm',
+                       vmin=0,vmax=color_max,shading='nearest',rasterized=True)
+    else:
+        from matplotlib.cm import ScalarMappable
+        from matplotlib.colors import Normalize
+        mesh=ScalarMappable(norm=Normalize(0,color_max),cmap='coolwarm')
+        ad.set_facecolor('.94')
+        ad.text(.5,.5,'Scalogram unavailable: missing magnetic samples in context',
+                ha='center',va='center',transform=ad.transAxes,fontsize=10)
+    ad.set(yscale='log',ylim=(1,period_max),ylabel='Period [s]')
+    ad.set_yticks([1,10,100,1000])
+    ad.yaxis.set_minor_locator(LogLocator(base=10,subs=np.arange(2,10)))
+    ad.yaxis.set_minor_formatter(NullFormatter())
+    # Selected four-hour COI overlay, expressed as plotted Fourier period.
+    # The author's averaging compares scale with PyCWT's period-valued coi.
+    mother=pycwt.Morlet(6)
+    coi_hours=wl['hours'] if wl is not None else np.linspace(x0,x1,1000)
+    actual_coi=wl is not None and 'actual_coi_period_s' in wl
+    if actual_coi:
+        boundary=np.maximum(1,wl['actual_coi_period_s'])
+    else:
+        dist=np.maximum(0,np.minimum((coi_hours-s0)*3600,(s1-coi_hours)*3600))
+        boundary=np.maximum(1,mother.flambda()**2*mother.coi()*dist)
+    if wl is not None:
+        ad.fill_between(coi_hours,np.minimum(boundary,period_max),period_max,color='.2',alpha=.22,lw=0,zorder=3)
+        inside=np.ones(len(coi_hours),bool) if actual_coi else (coi_hours>=s0)&(coi_hours<=s1)
+        ad.plot(coi_hours[inside],boundary[inside],'k--',lw=1,alpha=.8,zorder=4)
+        if actual_coi:
+            for when in (s0,s1):ad.axvline(when,color='k',ls=':',lw=1,zorder=7)
+    if stats is not None:
+        ad.axhline(stats['peak_period_s'],color='k',ls='--',lw=.85,alpha=.8,zorder=5)
+        ad.axhline(stats['midpoint_period_s'],color='r',ls='--',lw=.85,alpha=.75,zorder=5)
+    ad.plot(t,series['contamination_period'],color='C2',ls='--',lw=.9,alpha=.8,zorder=5)
+    box=ad.get_position()
+    cbax=fig.add_axes([box.x1+.006,box.y0,.010,box.height])
+    color_ticks=video['limits']['wavelet_ticks'] if video else ([20000,40000,60000,80000] if cfg.paper_limits else None)
+    cb=fig.colorbar(mesh,cax=cbax,ticks=color_ticks)
+    cb.set_label(r'$P(f)\cdot f$',labelpad=6); cb.ax.tick_params(length=2,labelsize=10,pad=2)
+    if video:
+        apply_colors(mesh,cb,color_record)
+        fig._spectrogram_mappable=mesh
+        fig._spectrogram_colorbar=cb
+        meta['spectrogram_colors']=color_record
+    return mesh
+
+
+def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,video=None,save=True,review_overlay=None):
     ROOT=cfg.output_dir
     x0,x1,s0,s1=[float(cfg.hours(t)) for t in [cfg.context_start,cfg.context_end,cfg.start,cfg.end]]
     seconds=lambda t: (t-cfg.context_start)/np.timedelta64(1,'s')
@@ -100,44 +149,9 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
     if video:
         title+='\n'+video['subtitle']
     ac.set_title(title,loc='left',fontsize=11,pad=34)
-    if wl is not None:
-        mesh=ad.pcolormesh(wl['hours'],wl['period'],wl['power_nT2'],cmap='coolwarm',
-                       vmin=0,vmax=color_max,shading='nearest',rasterized=True)
-    else:
-        from matplotlib.cm import ScalarMappable
-        from matplotlib.colors import Normalize
-        mesh=ScalarMappable(norm=Normalize(0,color_max),cmap='coolwarm')
-        ad.set_facecolor('.94')
-        ad.text(.5,.5,'Scalogram unavailable: missing magnetic samples in context',
-                ha='center',va='center',transform=ad.transAxes,fontsize=10)
-    ad.set(yscale='log',ylim=(1,period_max),ylabel='Period [s]')
-    ad.set_yticks([1,10,100,1000])
-    ad.yaxis.set_minor_locator(LogLocator(base=10,subs=np.arange(2,10)))
-    ad.yaxis.set_minor_formatter(NullFormatter())
-    # Selected four-hour COI overlay, expressed as plotted Fourier period.
-    # The author's averaging compares scale with PyCWT's period-valued coi.
-    mother=pycwt.Morlet(6)
-    coi_hours=wl['hours'] if wl is not None else np.linspace(x0,x1,1000)
-    dist=np.maximum(0,np.minimum((coi_hours-s0)*3600,(s1-coi_hours)*3600))
-    boundary=np.maximum(1,mother.flambda()**2*mother.coi()*dist)
-    if wl is not None:
-        ad.fill_between(coi_hours,boundary,period_max,color='.2',alpha=.22,lw=0,zorder=3)
-        inside=(coi_hours>=s0)&(coi_hours<=s1)
-        ad.plot(coi_hours[inside],boundary[inside],'k--',lw=1,alpha=.8,zorder=4)
-    if stats is not None:
-        ad.axhline(stats['peak_period_s'],color='k',ls='--',lw=.85,alpha=.8,zorder=5)
-        ad.axhline(stats['midpoint_period_s'],color='r',ls='--',lw=.85,alpha=.75,zorder=5)
-    ad.plot(t,series['contamination_period'],color='C2',ls='--',lw=.9,alpha=.8,zorder=5)
-    box=ad.get_position()
-    cbax=fig.add_axes([box.x1+.006,box.y0,.010,box.height])
-    color_ticks=video['limits']['wavelet_ticks'] if video else ([20000,40000,60000,80000] if cfg.paper_limits else None)
-    cb=fig.colorbar(mesh,cax=cbax,ticks=color_ticks)
-    cb.set_label(r'$P(f)\cdot f$',labelpad=6); cb.ax.tick_params(length=2,labelsize=10,pad=2)
-    if video:
-        apply_colors(mesh,cb,color_record)
-        fig._spectrogram_mappable=mesh
-        fig._spectrogram_colorbar=cb
-        meta['spectrogram_colors']=color_record
+    mesh=draw_scalogram_panel(fig,ad,cfg,wl,series,t,stats,x0=x0,x1=x1,s0=s0,s1=s1,
+                             period_max=period_max,color_max=color_max,video=video,meta=meta,
+                             color_record=color_record if video else None)
     ae.plot(t,series['V'][:,0],color='C2',lw=.45,alpha=.6,label=r'$V_{r,SPAN}$')
     ae.plot(t,series['Va'],color='C0',lw=.6,alpha=.72,label=r'$V_A$')
     ae.set(ylim=(0,740),ylabel='V [km/s]'); ae.set_yticks([0,200,400,600])
@@ -215,10 +229,23 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
                        'power_definition':'2*dt*frequency*sum(abs(W_RTN)**2)',
                        'display_time_average_seconds':2,'selected_interval_COI_hours':cfg.duration_seconds/3600,
                        'note':'Context CWT includes padding; spectrum (b) independently transforms the selected interval.'}
+    if wl is not None and 'actual_coi_period_s' in wl:
+        meta['scalogram'].pop('selected_interval_COI_hours')
+        meta['scalogram'].update(coi='actual padded-transform Fourier-period CoI',
+            support_period_s=wl['analysis_period_range_s'],
+            note='PSD averages only fixed-interval coefficients from this padded CWT; FFT uses fixed interval only.')
     meta['sources']=list(archive.sources.values())
     meta['start_utc']=str(cfg.start); meta['end_utc_exclusive']=str(cfg.end)
     meta['beta_convention']=cfg.beta_convention
     meta['paper_limits']=cfg.paper_limits
+    if review_overlay is not None:
+        from .detection.islands import draw_outlines
+        overlay_times=review_overlay['times']
+        use=(overlay_times>=cfg.context_start)&(overlay_times<cfg.context_end)
+        if use.sum()>1:
+            draw_outlines(ad,cfg.hours(overlay_times[use]),review_overlay['period'],
+                          review_overlay['labels'][:,use],review_overlay['target_band'])
+        meta['detection_overlay']='Connected islands from the fixed search-context normalization; synopsis colors and transform context may differ.'
     if not save:
         return fig
     (ROOT/'figure1_provenance.json').write_text(json.dumps(meta,indent=2))

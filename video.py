@@ -532,8 +532,8 @@ at 0.5 seconds, preserving raw-sample-weighted 5/60-second diagnostics. Native r
 post-filter sampling interpolate only within continuous valid runs, never across magnetic gaps.
 Source, filtering and cadence changes invalidate scientific caches independently of coloring.
 Beta convention: {settings['beta_convention']}; 'author' uses TEMP/3, whereas 'cdf' uses the archived scalar TEMP directly.
-Cross-helicity retains the inferred one-hour background and one-minute energy average. These unpublished averaging details
-and the unresolved 112 s versus published 116 s midpoint difference remain documented in ../../docs/FULL_FIGURE_METHODS.md.
+Cross-helicity retains the inferred one-hour background and one-minute energy average.
+These reconstruction assumptions are documented in docs/METHODS.md at the project root.
 
 The full movie uses {settings['analysis_fps']} analysis images per second, repeated to {settings['output_fps']} encoded fps,
 2800x2016 H.264/yuv420p, without audio. A pilot movie, when present, shows selected checkpoints at one image per second

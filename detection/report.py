@@ -32,6 +32,29 @@ def band_guide(fig, spectrogram_axis, config):
     return guide
 
 
+def diagnostic_power(times, power, normalization):
+    """Display saved detection ratios; do not recompute percentiles or decisions."""
+    times = np.asarray(times)
+    scale = np.full(len(times), np.nan)
+    local = normalization.get('context') == 'local_eight_hour_fixed_UTC_ownership'
+    if local:
+        owners = np.zeros(len(times), dtype=int)
+        for context in normalization['local_contexts']:
+            use = ((times >= np.datetime64(context['start_utc'])) &
+                   (times < np.datetime64(context['end_utc_exclusive'])))
+            owners[use] += 1
+            maximum = context['colors']['vmax']
+            if maximum is not None:
+                if not np.isfinite(maximum) or maximum <= 0:
+                    raise ValueError('Invalid saved diagnostic normalization.')
+                scale[use] = maximum
+        if not np.all(owners == 1):
+            raise ValueError('Diagnostic columns must have exactly one saved context owner.')
+    elif normalization['vmax'] is not None:
+        scale[:] = normalization['vmax']
+    return np.asarray(power, dtype=float) / scale[None, :], local
+
+
 def review_plot(path,times,period,power,evidence,candidates,config,label,*,islands=None):
     fig = Figure(figsize=(14, 8))
     FigureCanvasAgg(fig)
@@ -44,8 +67,20 @@ def review_plot(path,times,period,power,evidence,candidates,config,label,*,islan
     if islands is not None:
         colors = islands['normalization']
         period_limits = config.island_period_range_s
+    shown = power
+    normalized = islands is not None
+    local = False
+    if normalized:
+        local = colors.get('context') == 'local_eight_hour_fixed_UTC_ownership'
+        if local:
+            contexts = [c for c in colors['local_contexts']
+                        if np.datetime64(c['start_utc']) <= times[0]
+                        and np.datetime64(c['end_utc_exclusive']) > times[-1]]
+            if len(contexts) != 1:
+                raise ValueError('Physical-power diagnostics require one saved scale per panel.')
+            colors = contexts[0]['colors']
     ax = axes[0]
-    mesh = ax.pcolormesh(dates, period, power, cmap='coolwarm', shading='nearest', vmin=0, vmax=colors['vmax'] or 1)
+    mesh = ax.pcolormesh(dates, period, shown, cmap='coolwarm', shading='nearest', vmin=0, vmax=colors['vmax'] or 1)
     ax.set(yscale='log',ylim=period_limits,ylabel='Period [s]')
     if islands is not None:
         from .islands import draw_outlines
@@ -65,6 +100,10 @@ def review_plot(path,times,period,power,evidence,candidates,config,label,*,islan
     cb = fig.colorbar(mesh, cax=fig.add_axes([0.925, box.y0, 0.012, box.height]))
     apply_colors(mesh,cb,colors)
     cb.set_label(r'$fP(f,t)$ [nT$^2$]')
+    if normalized and colors['vmax'] is not None:
+        cutoff = config.island_power_threshold * colors['vmax']
+        cb.ax.axhline(cutoff, color='black', lw=1.2)
+        cb.ax.set_title(f'{config.island_power_threshold:.0%} cutoff\n{cutoff:.3g} nT²', fontsize=8, pad=7)
     ratios = np.r_[evidence['shorter_contrast'], evidence['longer_contrast']]
     finite = ratios[np.isfinite(ratios)]
     top = max(4, float(finite.max()) * 1.05) if len(finite) else 4
@@ -100,6 +139,8 @@ def review_plot(path,times,period,power,evidence,candidates,config,label,*,islan
     axes[-1].xaxis.set_major_locator(mdates.AutoDateLocator(minticks=4,maxticks=9))
     axes[-1].xaxis.set_major_formatter(mdates.DateFormatter('%m-%d\n%H:%M'))
     color_note = 'One fixed search-wide color scale | Turquoise: islands' if islands is not None else 'Colors scale independently'
+    if normalized:
+        color_note = ('Local' if local else 'Search-wide (legacy run)') + ' physical-power scale; cutoff marked | Turquoise: islands'
     fig.text(.08,.018,'Orange: proposed intervals | Blue: active evidence | Gray: unassessed | '+color_note,fontsize=9)
     temporary = Path(path).with_suffix('.partial.png')
     fig.savefig(temporary,dpi=150)
@@ -213,6 +254,16 @@ def write_index(output,candidates,plots,coverage,config,label,audit=(),*,packets
         f'{config.island_percentile:g}th percentile of finite nonnegative Q=fP over '
         f'{config.island_period_range_s[0]:g}–{config.island_period_range_s[1]:g} s, before CoI shading. '
         'Synopsis figures are colored independently using their displayed context. Red in a synopsis therefore does not necessarily meet the detector threshold; outlines use the search-wide detection evidence.')
+    if islands and islands.get('normalization', {}).get('context') == 'local_eight_hour_fixed_UTC_ownership':
+        normalization = (f'Detector brightness is {config.island_power_threshold:.0%} of the local eight-hour '
+            f'{config.island_percentile:g}th percentile of finite nonnegative Q=fP before CoI masking. '
+            'Fixed two-hour UTC ownership slots start at 01:30, 03:30, etc.; overlapping contexts never duplicate samples. '
+            'Scales are constant within each slot, without temporal smoothing. Scale changes can alter patch connections. '
+            'Gapped contexts pool independent valid-segment transforms; exclusions remain barriers. '
+            'Detailed diagnostics show physical Q in nT² using each panel’s saved local percentile as its color limit. '
+            f'The {config.island_power_threshold:.0%} cutoff is marked in physical units; higher powers saturate. '
+            'Compare colorbar values across panels. Synopsis figures retain physical power and their own displayed context, '
+            'so red pixels need not coincide with detector outlines. Context scales and period ranges are in islands.json.')
     detail_columns = ['id','kind','related_group_id','decision','reason','start_utc','end_utc_exclusive',
         'duration_seconds','packet_count','active_power_fraction','retained_packet_cycles',
         'midpoint_period_s','peak_period_s','median_shorter_contrast','median_longer_contrast',

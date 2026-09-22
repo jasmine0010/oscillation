@@ -17,7 +17,7 @@ DIAGNOSTIC_FIELDS = (
     'persistent_peak_period_s', 'target_peak_prominence', 'target_peak_width_octaves',
     'island_peak_period_s',
 )
-DETECTION_METHOD = 'connected_bright_islands_v12_recursive_spectral_groups'
+DETECTION_METHOD = 'connected_bright_islands_v13_local8h_utc_ownership'
 
 
 @dataclass(frozen=True)

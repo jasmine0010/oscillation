@@ -133,18 +133,31 @@ def _assemble_evidence(source, start, end, config, work, label):
     display_period = 0.25 * 2 ** (np.arange(first, last + 1) / 12)
     display_power = np.full((len(display_period), len(times)), np.nan, dtype=np.float32)
     coi_period = np.zeros(len(times))
-    core_step = np.timedelta64(round(config.core_hours * 3600), 's')
+    from .normalization import ownership_windows, context_colors
+    local_maxima = np.full(len(times), np.nan)
+    local_contexts = []
     tiles = []
-    for index,begin in enumerate(np.arange(start,end,core_step)):
-        finish = min(begin + core_step, end)
-        cs, ce, half, wave = source.context(begin, finish, config)
+    for begin, finish, slot_start, slot_end in ownership_windows(start, end):
+        cs, ce, half, wave = source.context(slot_start, slot_end, config)
+        if ce-cs != np.timedelta64(8, 'h'):
+            raise ValueError('Local brightness requires an eight-hour measured context.')
         print(f'{label}: assess {begin} to {finish}',flush=True)
         a = int((begin - start) / np.timedelta64(125, 'ms'))
         b = int((finish - start) / np.timedelta64(125, 'ms'))
         donor = int((begin - cs) / np.timedelta64(125, 'ms'))
         samples[a:b] = half[donor:donor + b - a]
         tiles.append(dict(start=str(begin),end=str(finish),context_start=str(cs),context_end=str(ce)))
-        for ws,we,wl in valid_wavelets(cs,half,wave,work/'wavelets'):
+        segments = list(valid_wavelets(cs,half,wave,work/'wavelets'))
+        period_range = getattr(source, 'manifest', {}).get('fixed_limits', {}).get('period', (1., 5500.))
+        colors = context_colors(segments, config.island_percentile, period_range)
+        owned = (times >= begin) & (times < finish)
+        if colors['vmax'] is not None:
+            local_maxima[owned] = colors['vmax']
+        local_contexts.append(dict(start_utc=str(begin), end_utc_exclusive=str(finish),
+            ownership_start_utc=str(slot_start), ownership_end_utc=str(slot_end),
+            context_start_utc=str(cs), context_end_utc=str(ce), period_range_s=list(period_range),
+            colors=colors, segmented_for_gaps=not np.isfinite(half).all()))
+        for ws,we,wl in segments:
             wt = wavelet_times(wl, ws)
             use = (wt >= begin) & (wt < finish)
             if not use.any():
@@ -166,7 +179,8 @@ def _assemble_evidence(source, start, end, config, work, label):
     magnetic_valid = np.isfinite(samples).all(axis=1).reshape(-1, 16).all(axis=1)
     evidence['assessed'] &= magnetic_valid
     evidence['active'] &= evidence['assessed']
-    islands = detect_islands(times, display_period, display_power, evidence['assessed'], coi_period, config)
+    islands = detect_islands(times, display_period, display_power, evidence['assessed'], coi_period, config,
+                             local_maxima=local_maxima, local_contexts=local_contexts)
     evidence['active'] = islands['active']
     evidence['island_peak_period_s'] = islands['peak_period_s']
     return EvidenceTimeline(times, evidence, samples, display_period, display_power, coi_period, magnetic_valid, tiles, islands)

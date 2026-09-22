@@ -9,7 +9,7 @@ from ..colors import spectrogram_colors
 from .core import runs
 
 
-def detect_islands(times,period,power,assessed,coi_period,config):
+def detect_islands(times,period,power,assessed,coi_period,config, *, local_maxima=None, local_contexts=None):
     """Normalize once over the entire search, before CoI masking; label once.
 
     Eight-connected scale/time pixels define patches. All morphology uses the
@@ -38,7 +38,16 @@ def detect_islands(times,period,power,assessed,coi_period,config):
         &(period[:,None]>=config.island_period_range_s[0])
         &(period[:,None]<=config.island_period_range_s[1]))
     maximum = colors['vmax']
-    bright = valid & (power > 0) & (power >= config.island_power_threshold * (maximum or 1.0))
+    scale = np.full(len(times), maximum or 1.0)
+    if local_maxima is not None:
+        scale = np.asarray(local_maxima, dtype=float)
+        if scale.shape != (len(times),) or np.any(np.isfinite(scale) & (scale <= 0)):
+            raise ValueError('Invalid local normalization scales.')
+        normalization.update(context='local_eight_hour_fixed_UTC_ownership',
+            search_wide_diagnostic=dict(colors), local_contexts=local_contexts,
+            ownership_anchor_utc='1970-01-01T01:30:00', ownership_hours=2,
+            note='vmax is search-wide diagnostic only; detection uses the recorded local context scales.')
+    bright = valid & (power > 0) & (power >= config.island_power_threshold * scale[None, :])
     labels, count = label(bright, structure=np.ones((3, 3), int))
     # Only local maxima inside a bright component contribute peak evidence.
     peak_mask = np.zeros(power.shape, bool)
@@ -95,7 +104,7 @@ def detect_islands(times,period,power,assessed,coi_period,config):
             median_patch_width_octaves=float(np.median(widths[has_peak])) if has_peak.any() else None,
             max_patch_width_octaves=float(widths.max()),persistent_cycles=island_persistence_cycles,
             decision='rejected' if reasons else 'packet',reason=';'.join(reasons) or 'passed_island_rules',
-            maximum_normalized_power=float(power[box][patch].max()/(maximum or 1.)),
+            maximum_normalized_power=float((power[box]/scale[ts][None, :])[patch].max()),
             quality_flags=short_flag)
         audit.append(row)
         if reasons:

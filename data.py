@@ -6,7 +6,16 @@ from urllib.request import urlopen
 from urllib.error import HTTPError
 import numpy as np
 import cdflib
-import spiceypy as spice
+
+
+def _spice():
+    """Load CSPICE only for operations that actually require ephemerides.
+
+    Importing data readers and numerical helpers must not execute an optional
+    native DLL. This also lets Figure 5 use Horizons without CSPICE.
+    """
+    import spiceypy
+    return spiceypy
 
 R_SUN_KM=695700.0
 SPK_URL='https://spdf.gsfc.nasa.gov/pub/data/psp/ephemeris/spice/reconstructed_ephemeris/'
@@ -144,6 +153,7 @@ class Archive:
         return raw
 
     def prepare_kernels(self):
+        spice=_spice()
         begin=min(self.cfg.trajectory_start,self.cfg.context_start)
         end=max(self.cfg.trajectory_end,self.cfg.context_end)
         pattern=r'spp_recon_(\d{8})_(\d{8})_v(\d+)\.bsp'
@@ -182,11 +192,13 @@ class Archive:
             path=str(self.fetch(url)); spice.furnsh(path); self.kernels.append(path)
 
     def positions(self,t):
+        spice=_spice()
         et=np.array([spice.str2et(str(ti.astype('datetime64[ms]'))) for ti in t])
         p,_=spice.spkpos('-96',et,'IAU_SUN','NONE','SUN')
         return np.asarray(p)/R_SUN_KM
 
     def close(self):
+        spice=_spice()
         for path in reversed(self.kernels):
             spice.unload(path)
         self.kernels.clear()

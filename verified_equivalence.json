@@ -19,7 +19,7 @@
     "video.py": "10d0d4312a1d2b1c3c7409ef327c9d05418dde077dcc5b65499b91dc089428a3"
   },
   "new_methods": {
-    "data.py": "c84bb1323bf600fe1e3364eaf003f556fcb70293d98437b01398e0dc1dd97124",
+    "data.py": "b675806096846a09cd6a35a53e87fff49afa812c7fad573529671b045c7bee64",
     "magnetic.py": "47a533d0be10fcb53cc3025e2cc45cfe380707ec694f3f3d365bb9752c16249e",
     "resampling.py": "304fcd23f1f51109b0876ed4d4b14d7e22aaf9705c52c1512aed2c7a6e56e231",
     "wavelets.py": "909ace1b3f9903a46b0a160386f53f7dd433cc6af923925a900c481845e6d9dc",
@@ -60,5 +60,9 @@
   "validation": {
     "path": "work/calculation_optimization/equivalence_report.json",
     "sha256": "d46e901374959ce05bcf067ce3fac541330a87283bc22e42fa388d4650aac154"
+  },
+  "runtime_import_validation": {
+    "path": "work\\figure5_engineering\\spice_lazy_equivalence.json",
+    "sha256": "9fdcf74411125af5e2e95705fa1ee7d3e9d9369075a1a7e2baaf6535b20b8c11"
   }
 }

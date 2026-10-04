@@ -12,6 +12,7 @@ from .plotting import plot_figure, display_time
 from .spectra import plt
 from .colors import color_settings, spectrogram_colors, apply_colors
 from copy import deepcopy
+from .style import interval_title, TITLE_SIZE
 
 
 class PersistentRenderer:
@@ -64,7 +65,7 @@ class _Template:
         if peri is not None:
             for axis in self.axes:
                 existing=[line for line in axis.lines if line.get_color()=='#7b3294']
-                line=existing[0] if existing else axis.axvline(0,color='#7b3294',lw=.9,ls=':',alpha=.8,zorder=6)
+                line=existing[0] if existing else axis.axvline(0,color='#7b3294',ls=':',alpha=.8,zorder=6)
                 self.peri_lines.append(line)
 
     def update(self,cfg,payload,subtitle,archive,limits,colors):
@@ -93,8 +94,8 @@ class _Template:
                             (self.density,series['ne']),(self.bg.lines[0],series['longitude']),
                             (self.tau,series['tau']),(self.bh.lines[0],series['R'])):
             line.set_data(t,values)
-        self.axes[0].set_title(f'{cfg.label}: {display_time(cfg.start)} --> {display_time(cfg.end)}, Length = {cfg.duration_seconds/3600:.2f} Hr\n'+subtitle,
-                               loc='left',fontsize=11,pad=34)
+        self.axes[0].set_title(interval_title(cfg.label,cfg.start,cfg.end),
+                               loc='left',fontsize=TITLE_SIZE,pad=34)
         stream_t=np.r_[np.arange(cfg.start,cfg.end,np.timedelta64(60,'s')),cfg.end]
         positions=archive.positions(stream_t)
         self.cyan.set_data(positions[:,0],positions[:,1])

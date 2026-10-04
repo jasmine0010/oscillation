@@ -128,13 +128,13 @@ def detect_islands(times,period,power,assessed,coi_period,config, *, local_maxim
         peak_period_s=chosen,normalization=normalization,component_count=int(count))
 
 
-def draw_outlines(axis,x,period,labels,band):
+def draw_outlines(axis,x,period,labels,band,*,show_outlines=False):
     """Review overlay only; independent of the synopsis's own color normalization."""
     for bound in band:
-        axis.axhline(bound,color='#00a087',ls=':',lw=1.1,zorder=7)
-    if len(x)>1 and np.any(labels):
+        axis.axhline(bound,color='#00a087',ls=':',zorder=7)
+    if show_outlines and len(x)>1 and np.any(labels):
         # Padding closes outlines on the outermost row/column, too.
         xx = np.r_[x[0] - (x[1] - x[0]), x, x[-1] + (x[-1] - x[-2])]
         pp = np.r_[period[0] ** 2 / period[1], period, period[-1] ** 2 / period[-2]]
         axis.contour(xx,pp,np.pad((labels>0).astype(float),1),levels=[.5],
-                     colors=['#00ffbf'],linewidths=.8,zorder=7)
+                     colors=['#00ffbf'],zorder=7)

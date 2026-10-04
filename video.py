@@ -42,6 +42,10 @@ class VideoResult:
     manifest_path: Path
     representative_path: Path
 
+    @property
+    def representative_pdf_path(self):
+        return self.representative_path.with_suffix('.pdf')
+
 
 def schedule(start,end,step_minutes=5):
     start,end=utc(start),utc(end)
@@ -442,7 +446,7 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
                                         video=dict(limits=limits,subtitle=subtitle,perihelion_time=peri,color_settings=render_settings),save=False)
                     temporary=png.with_suffix('.partial.png')
                     png_options={'pil_kwargs':{'compress_level':1}} if persistent is not None else {}
-                    fig.savefig(temporary,dpi=160,facecolor='white',**png_options); atomic_replace(temporary,png)
+                    fig.savefig(temporary,dpi=2800 / fig.get_figwidth(),facecolor='white',**png_options); atomic_replace(temporary,png)
                     if persistent is None: plt.close(fig)
                     info=dict(style_key=style_key,sha256=file_hash(png),frame_index=index,
                               start_utc=str(configs[index].start),end_utc=str(configs[index].end),axes=payload['meta']['video_axes'],
@@ -461,7 +465,19 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
             print(f'Encoding and decoding {name} video for validation...',flush=True)
             command,verification=encode(encoder,frames,len(indices),video_path,1 if pilot_only else analysis_fps,output_fps)
             representative_index=min(range(len(indices)),key=lambda j:abs(int((centers[indices[j]]-(peri if peri is not None else centers[len(centers)//2]))/np.timedelta64(1,'s'))))
-            representative=destination/f'{name}.png'; shutil.copy2(frames/f'frame_{representative_index:05d}.png',representative)
+            # Export the representative still in both formats; encoded frames
+            # keep their original dimensions and do not each get a PDF.
+            from .figure_export import save_figure
+            still_index = indices[representative_index]
+            payload = load_calculation(cache/f'calculation_{still_index:05d}.npz',key)
+            if payload is None:
+                raise RuntimeError('Representative calculation cache failed verification.')
+            still = plot_figure(configs[still_index],archive,payload['series'],payload['half'],payload['meta'],payload['wavelet'],
+                spectrum=payload['spectrum'],trajectory=trajectory,
+                video=dict(limits=limits,subtitle='',perihelion_time=peri,color_settings=render_settings),save=False)
+            still_files = save_figure(still,destination/name)
+            plt.close(still)
+            representative = still_files['png']
             metrics_path=destination/f'{name}_metrics.csv'
             with metrics_path.open('w',newline='') as stream:
                 writer=csv.DictWriter(stream,fieldnames=list(rows[0])); writer.writeheader(); writer.writerows(rows)
@@ -474,7 +490,10 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
                                      missing_spectrum_frames=sum(not r['spectrum_available'] for r in rows),
                                      missing_scalogram_frames=sum(not r['scalogram_available'] for r in rows),
                                      calculation_cache_hits=cached_count,render_cache_hits=render_reused,
-                                     ffmpeg_command=command,video_sha256=file_hash(video_path),elapsed_seconds=time.monotonic()-began))
+                                     ffmpeg_command=command,video_sha256=file_hash(video_path),elapsed_seconds=time.monotonic()-began,
+                                     representative_files={ext:str(path) for ext,path in still_files.items()},
+                                     representative_sha256={ext:file_hash(path) for ext,path in still_files.items()},
+                                     representative_width_inches=7.2))
             (destination/'README.md').write_text(video_methods(settings,render_settings),encoding='utf8')
             print(f'Completed {video_path} ({verification["duration_seconds"]:.2f} s)',flush=True)
             return VideoResult(video_path,destination,metrics_path,manifest,representative)

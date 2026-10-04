@@ -39,7 +39,7 @@ from .figure5_types import Figure5Interval, Figure5IntervalStatus, Figure5Result
 
 
 METHOD = "huang-figure5-generic-audited-v4-deterministic-sources-explicit-gaps"
-RENDER_METHOD = "huang-figure5-published-style-discrete-v17-circle-opacity-0.10"
+RENDER_METHOD = "huang-figure5-published-style-discrete-v18-shared-arial"
 BASELINE_DIR = PROJECT / "data" / "derived" / "figure5_processor_v2"
 INPUT_DIR = PROJECT / "data" / "figure5_inputs"
 PAPER_COUNTS = {"initial": 26625, "cleaned": 25643, "alfvenic": 7237}
@@ -463,11 +463,14 @@ def render_figure5(table_path, manifest_path, output_dir, *, highlight_intervals
     plot(primary, selected, render_config, temporary_figure, track_rows=primary,
          track_intervals=tracks or {}, minimum_bin_count=10)
     _replace_with_retry(temporary_figure, figure)
+    pdf = output / "figure5.pdf"
+    _replace_with_retry(output / "figure5.partial.pdf", pdf)
     _atomic_json(output / "render_manifest.json", {"status": "complete", "render_method": RENDER_METHOD,
         "render_identity": _json_hash({"method": RENDER_METHOD, "highlights": highlight_intervals,
-                                       "config": asdict(render_config)}),
+                                       "config": asdict(render_config), "style_sha256": sha(Path(__file__).with_name("style.py")), "export_sha256": sha(Path(__file__).with_name("figure_export.py"))}),
         "render_config": asdict(render_config),
         "calculation_manifest_sha256": sha(manifest_path), "figure_sha256": sha(figure),
+        "pdf_sha256": sha(pdf), "export_width_inches": 7.2,
         "counts": {"initial": len(rows), "cleaned": len(primary), "alfvenic": len(selected)}})
     return figure
 

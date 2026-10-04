@@ -81,10 +81,9 @@ def smooth_fft(f, p):
 
 
 def draw(ff, pf, fs, ps, f, p, stats, fig=None, rect=None, save=True):
-    plt.rcParams.update({'font.family': 'DejaVu Sans', 'font.size': 12,
-                         'mathtext.fontset': 'dejavusans', 'axes.linewidth': .8,
-                         'svg.fonttype': 'none', 'pdf.fonttype': 42,
-                         'path.simplify': False})
+    from .style import RC, THIN_LINE_WIDTH
+    plt.rcParams.update(RC)
+    plt.rcParams.update({'path.simplify': False})
     # Square plotting area, matching the original panel's proportions.
     if fig is None:
         fig = plt.figure(figsize=(6.7, 6.35))
@@ -94,17 +93,17 @@ def draw(ff, pf, fs, ps, f, p, stats, fig=None, rect=None, save=True):
     twin.set_ylim(0, 1)
     ax.axvspan(4.2e-5, stats['coi50_grid_cutoff_hz'], color='0.65', alpha=.10, lw=0)
     ax.axvspan(stats['q25_hz'], stats['q75_hz'], color='C2', alpha=.075, lw=0)
-    ax.plot(ff[1:], pf[1:], color='C0', alpha=.62, lw=.65)
-    ax.plot(fs, ps, '--', color='C2', alpha=.8, lw=1.3)
+    ax.plot(ff[1:], pf[1:], color='C0', alpha=.62, lw=THIN_LINE_WIDTH)
+    ax.plot(fs, ps, '--', color='C2', alpha=.8)
     # The published log-log rectified curve is offset by approximately 100.
     # This is a display factor only; the CSV always contains physical f*PSD.
     reliable = f >= stats['coi50_grid_cutoff_hz']
-    ax.plot(f[reliable], (100 * f * p)[reliable], '--', color='C1', alpha=.65, lw=1.35)
-    ax.plot(f, p, color='C1', alpha=.8, lw=1.15)
+    ax.plot(f[reliable], (100 * f * p)[reliable], '--', color='C1', alpha=.65)
+    ax.plot(f, p, color='C1', alpha=.8)
     twin.plot(f[reliable], (f * p / stats['peak_rectified_power_nT2'])[reliable], '-.', color='0.45',
-              alpha=.8, lw=1.15)
-    ax.axvline(stats['midpoint_frequency_hz'], color='r', ls='--', lw=1.25, alpha=.8)
-    ax.axvline(stats['peak_frequency_hz'], color='k', ls='--', lw=1.25)
+              alpha=.8)
+    ax.axvline(stats['midpoint_frequency_hz'], color='r', ls='--', alpha=.8)
+    ax.axvline(stats['peak_frequency_hz'], color='k', ls='--')
     ax.set_xlabel('Frequency [Hz]', labelpad=1)
     ax.set_ylabel(r'PSD [$nT^2\,\cdot\,Hz^{-1}$]', labelpad=2)
     ax.set_xticks(10.**np.arange(-4, 1))
@@ -127,13 +126,12 @@ def draw(ff, pf, fs, ps, f, p, stats, fig=None, rect=None, save=True):
               r'$PSD_{WL}$',
               r'$1/f_{mid} = %.1f\ s$' % stats['midpoint_period_s'],
               r'$1/f_{peak} = %.1f\ s$' % stats['peak_period_s']]
-    ax.legend(handles, labels, loc='lower left', fontsize=9, framealpha=.83,
-              edgecolor='.8', borderpad=.4, labelspacing=.3, handlelength=2)
+    ax.legend(handles, labels, loc='lower left', framealpha=.83,
+              edgecolor='.8')
     twin.legend([Patch(facecolor='.65', alpha=.15), Patch(facecolor='C2', alpha=.09),
-                 Line2D([], [], color='.45', ls='-.', lw=1.2)],
+                 Line2D([], [], color='.45', ls='-.')],
                 [r'$>50\%$ out of COI', r'$25\%-75\%$ Power', r'$P(f)\cdot f$'],
-                loc='upper right', fontsize=9, framealpha=.85, edgecolor='.8',
-                borderpad=.4, labelspacing=.3, handlelength=2)
+                loc='upper right', framealpha=.85, edgecolor='.8')
     ax.text(.985, .025, '(b)', ha='right', va='bottom', transform=ax.transAxes, fontsize=16)
     # No additional title inside the panel: interval and scaling are documented
     # in METHODS.md to retain the original panel formatting.

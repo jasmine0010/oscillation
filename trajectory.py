@@ -11,7 +11,28 @@ from .spectra import plt
 from .data import bin_mean as _bin_mean, R_SUN_KM
 from .magnetic import magnetic_mean
 
+def draw_solar_grid(ax, grid_end):
+    """Shared synopsis decoration: discrete points and dashed major rings."""
+    dot_angles = np.deg2rad(np.arange(0, 360, 5))
+    for rr in np.arange(2, grid_end, max(1,int(np.ceil(grid_end/150)))):
+        if rr % 10 == 0:
+            ax.add_patch(Circle((0, 0), rr, fill=False, edgecolor='0.65',
+                                linestyle='--', alpha=.75, zorder=0))
+        else:
+            ax.plot(rr*np.cos(dot_angles), rr*np.sin(dot_angles),
+                    linestyle='none', marker='o', markersize=1.25,
+                    markeredgewidth=0, color='0.65', alpha=.55, zorder=0)
+
+
+def draw_sun_symbol(ax, *, zorder=8):
+    """Shared stylized solar-center symbol, independent of measurements."""
+    ax.add_patch(Circle((0, 0), 2, facecolor='white', edgecolor='none', zorder=zorder))
+    ax.add_patch(Circle((0, 0), 1, facecolor='white', edgecolor='black', zorder=zorder+1))
+    ax.add_patch(Circle((0, 0), .55, facecolor='black', edgecolor='black', zorder=zorder+2))
+
+
 def draw_trajectory(fig, rect, cbar_rect, t, x, y, xr, yr, vr, *, cfg, archive, limits=None):
+    from .style import THIN_LINE_WIDTH
     T1, STREAM0, STREAM1, REFERENCE = cfg.trajectory_end, cfg.start, cfg.end, cfg.reference
     ax = fig.add_axes(rect)
     ax.set_aspect('equal')
@@ -24,16 +45,8 @@ def draw_trajectory(fig, rect, cbar_rect, t, x, y, xr, yr, vr, *, cfg, archive, 
     ax.tick_params(length=3, width=.7, pad=2)
     # Discrete dots every 5 degrees match the paper's sparse circular guides.
     # Keep the heavier dashed circles every 10 Rs unchanged.
-    dot_angles = np.deg2rad(np.arange(0, 360, 5))
     grid_end=41 if limits is None else int(np.ceil(max(abs(v) for k in ['trajectory_x','trajectory_y'] for v in limits[k])))+2
-    for rr in np.arange(2, grid_end, max(1,int(np.ceil(grid_end/150)))):
-        if rr % 10 == 0:
-            ax.add_patch(Circle((0, 0), rr, fill=False, edgecolor='0.65',
-                                linestyle='--', linewidth=1, alpha=.75, zorder=0))
-        else:
-            ax.plot(rr*np.cos(dot_angles), rr*np.sin(dot_angles),
-                    linestyle='none', marker='o', markersize=1.25,
-                    markeredgewidth=0, color='0.65', alpha=.55, zorder=0)
+    draw_solar_grid(ax, grid_end)
     # The same dots delineate the 5-degree radial guides. Do not join them
     # with densely dotted spokes, which would obscure the paper's point grid.
     cmap = plt.get_cmap('inferno')
@@ -50,16 +63,16 @@ def draw_trajectory(fig, rect, cbar_rect, t, x, y, xr, yr, vr, *, cfg, archive, 
     good = np.isfinite(rv)
     rv, points = rv[good], points[good]
     rays = np.stack([np.zeros_like(points), points], axis=1)
-    collection = LineCollection(rays, cmap=cmap, norm=norm, linewidths=.45, alpha=.7,
+    collection = LineCollection(rays, cmap=cmap, norm=norm, linewidths=THIN_LINE_WIDTH, alpha=.7,
                                 zorder=1)
     collection.set_array(rv)
     ax.add_collection(collection)
-    ax.plot(xr, yr, color='red', lw=.65, alpha=.75, zorder=2)
-    ax.plot(x, y, color='black', lw=1.25, zorder=3)
+    ax.plot(xr, yr, color='red', alpha=.75, zorder=2)
+    ax.plot(x, y, color='black', zorder=3)
     # Include exact stream endpoints, not just the 1-minute grid centers.
     stream_t = np.r_[np.arange(STREAM0, STREAM1, np.timedelta64(60, 's')),STREAM1]
     stream = archive.positions(stream_t)
-    ax.plot(stream[:, 0], stream[:, 1], color='cyan', lw=3, zorder=5)
+    ax.plot(stream[:, 0], stream[:, 1], color='cyan', lw=1.25, zorder=5)
     marker_t = np.arange(REFERENCE, T1, np.timedelta64(8, 'h'))
     if len(marker_t) == 0:
         marker_t = np.array([cfg.start])
@@ -67,22 +80,18 @@ def draw_trajectory(fig, rect, cbar_rect, t, x, y, xr, yr, vr, *, cfg, archive, 
     ax.scatter(marks[:, 0], marks[:, 1], s=15, c='black', zorder=6)
     ax.scatter(marks[0, 0], marks[0, 1], s=22, c='green', zorder=7)
     # Stylized solar-center symbol, as in the paper.
-    ax.add_patch(Circle((0, 0), 2, facecolor='white', edgecolor='none', zorder=8))
-    ax.add_patch(Circle((0, 0), 1, facecolor='white', edgecolor='black', lw=.8, zorder=9))
-    ax.add_patch(Circle((0, 0), .55, facecolor='black', edgecolor='black', zorder=10))
-    ax.legend([Line2D([], [], color='cyan', lw=3),
-               Line2D([], [], color='red', lw=1),
+    draw_sun_symbol(ax)
+    ax.legend([Line2D([], [], color='cyan', lw=1.25),
+               Line2D([], [], color='red'),
                Line2D([], [], marker='o', color='green', ls='none', markersize=3)],
               ['Selected Stream', r'$R\cdot\sqrt{M_A}$', f'{cfg.label}: {str(REFERENCE.astype("datetime64[m]")).replace("T"," ")}'],
-              loc='upper right', frameon=False, fontsize=9,
-              borderpad=.3, handlelength=1.7, labelspacing=.4)
+              loc='upper right', frameon=False)
     ax.text(.98, .025, '(a)', ha='right', va='bottom', transform=ax.transAxes, fontsize=16)
     cax = fig.add_axes(cbar_rect)
     cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax,
                       orientation='horizontal', ticks=np.arange(100, 601, 100) if limits is None else limits['wind_ticks'])
     cb.ax.set_title('Solar Wind Speed [km/s]', fontsize=11, pad=5)
     cb.ax.tick_params(length=2, labelsize=9, pad=2)
-    cb.outline.set_linewidth(.6)
     if limits is not None:
         from matplotlib.ticker import FixedLocator
         ax.set_xlim(limits['trajectory_x']); ax.set_ylim(limits['trajectory_y'])

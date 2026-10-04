@@ -5,9 +5,14 @@ __all__=['generate_figure','FigureResult','generate_video','VideoResult',
          'identify_two_minute_intervals','DetectionConfig','DetectionResult','finalize_saved']
 __all__ += ['generate_figure5','render_figure5','Figure5Interval','Figure5Settings',
             'Figure5IntervalStatus','Figure5Result','Figure5Config']
+__all__ += ['generate_gaussianity','GaussianitySettings','GaussianityResult']
 
 
 def __getattr__(name):
+    if name in ('generate_gaussianity','GaussianitySettings','GaussianityResult'):
+        from .gaussianity import generate_gaussianity, GaussianitySettings, GaussianityResult
+        return {'generate_gaussianity':generate_gaussianity,'GaussianitySettings':GaussianitySettings,
+                'GaussianityResult':GaussianityResult}[name]
     if name in ('generate_figure','FigureResult'):
         from .api import FigureResult, generate_figure
         return {'generate_figure':generate_figure,'FigureResult':FigureResult}[name]

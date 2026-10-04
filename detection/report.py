@@ -28,7 +28,7 @@ def band_guide(fig, spectrogram_axis, config):
             label=f'{name}: {bounds[0]:g}–{bounds[1]:g} s'))
     guide.set_title('Bands',fontsize=8)
     fig.legend(handles=handles,loc='upper center',bbox_to_anchor=(.5,.997),
-               ncol=3,fontsize=9,frameon=False)
+               ncol=3,frameon=False)
     return guide
 
 
@@ -56,6 +56,9 @@ def diagnostic_power(times, power, normalization):
 
 
 def review_plot(path,times,period,power,evidence,candidates,config,label,*,islands=None):
+    from ..style import RC, DPI, apply_style
+    from matplotlib import rcParams
+    rcParams.update(RC)
     fig = Figure(figsize=(14, 8))
     FigureCanvasAgg(fig)
     axes = fig.subplots(4, 1, sharex=True, height_ratios=[2.5, 1, 1, 1])
@@ -90,10 +93,10 @@ def review_plot(path,times,period,power,evidence,candidates,config,label,*,islan
     ax.set_yticklabels([f'{v:g}' for v in ticks],fontsize=8)
     ax.yaxis.set_minor_formatter(NullFormatter())
     for bound in config.period_band_s:
-        ax.axhline(bound,color='black',ls='--',lw=.8)
+        ax.axhline(bound,color='black',ls='--')
     for band in (config.shorter_period_band_s,config.longer_period_band_s):
         for bound in band:
-            ax.axhline(bound,color='.3',ls=':',lw=.6)
+            ax.axhline(bound,color='.3',ls=':')
     ax.set_title(f'{label}: provisional detection diagnostics (not confirmed waves)',loc='left',fontsize=12)
     band_guide(fig,ax,config)
     box = ax.get_position()
@@ -102,27 +105,27 @@ def review_plot(path,times,period,power,evidence,candidates,config,label,*,islan
     cb.set_label(r'$fP(f,t)$ [nT$^2$]')
     if normalized and colors['vmax'] is not None:
         cutoff = config.island_power_threshold * colors['vmax']
-        cb.ax.axhline(cutoff, color='black', lw=1.2)
+        cb.ax.axhline(cutoff, color='black')
         cb.ax.set_title(f'{config.island_power_threshold:.0%} cutoff\n{cutoff:.3g} nT²', fontsize=8, pad=7)
     ratios = np.r_[evidence['shorter_contrast'], evidence['longer_contrast']]
     finite = ratios[np.isfinite(ratios)]
     top = max(4, float(finite.max()) * 1.05) if len(finite) else 4
     for key,color,label_text in [('shorter_contrast','tab:blue','vs shorter band'),('longer_contrast','tab:orange','vs longer band')]:
         values = evidence[key]
-        axes[1].plot(dates,np.minimum(values,top),lw=.7,color=color,label=label_text)
+        axes[1].plot(dates,np.minimum(values,top),color=color,label=label_text)
         # An infinite ratio means positive target Q with exactly zero neighbor Q.
         axes[1].scatter(dates[np.isposinf(values)],np.full(np.isposinf(values).sum(),top),s=9,marker='^',color=color)
     axes[1].set(yscale='log',ylim=(.1,top),ylabel='Mean Q\ncontrast')
-    axes[1].legend(loc='upper right',fontsize=7,ncol=2,frameon=False)
+    axes[1].legend(loc='upper right',ncol=2,frameon=False)
     axes[1].yaxis.set_major_locator(LogLocator(numticks=4))
     axes[1].yaxis.set_major_formatter(FuncFormatter(lambda value,_:f'{value:g}'))
     axes[1].yaxis.set_minor_formatter(NullFormatter())
-    axes[2].plot(dates,evidence['ridge_period_s'],lw=.6,color='.5',label='Strongest peak in comparison range')
-    axes[2].plot(dates,evidence['target_peak_period_s'],lw=.8,color='tab:green',label='Strongest target-local peak')
+    axes[2].plot(dates,evidence['ridge_period_s'],color='.5',label='Strongest peak in comparison range')
+    axes[2].plot(dates,evidence['target_peak_period_s'],color='tab:green',label='Strongest target-local peak')
     axes[2].axhspan(*config.period_band_s,color='tab:blue',alpha=.13)
     axes[2].set(yscale='log',ylim=(period_limits[0],config.longer_period_band_s[1]*1.03),ylabel='Peak\nperiod [s]')
-    axes[2].legend(loc='upper right',fontsize=7,ncol=2,frameon=False)
-    axes[3].plot(dates,evidence['local_band_fraction'],lw=.65,color='black')
+    axes[2].legend(loc='upper right',ncol=2,frameon=False)
+    axes[3].plot(dates,evidence['local_band_fraction'],color='black')
     axes[3].scatter(dates[evidence['active']],evidence['local_band_fraction'][evidence['active']],s=3,color='tab:blue')
     axes[3].set(ylim=(0,1),ylabel='Target energy /\n45–360 s energy',xlabel='UTC')
     # The denominator follows custom settings, too.
@@ -143,7 +146,8 @@ def review_plot(path,times,period,power,evidence,candidates,config,label,*,islan
         color_note = ('Local' if local else 'Search-wide (legacy run)') + ' physical-power scale; cutoff marked | Turquoise: islands'
     fig.text(.08,.018,'Orange: proposed intervals | Blue: active evidence | Gray: unassessed | '+color_note,fontsize=9)
     temporary = Path(path).with_suffix('.partial.png')
-    fig.savefig(temporary,dpi=150)
+    apply_style(fig)
+    fig.savefig(temporary,dpi=DPI)
     temporary.replace(path)
 
 

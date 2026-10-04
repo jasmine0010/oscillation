@@ -58,6 +58,8 @@ def apply_colors(mappable, colorbar, record):
     colorbar.set_ticks(record['ticks'])
     colorbar.update_ticks()
     colorbar.ax.yaxis.get_offset_text().set_visible(True)
+    from .style import format_colorbar
+    format_colorbar(colorbar)
 
 
 def invariant_axes(axes):

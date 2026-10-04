@@ -22,7 +22,7 @@ class FigureResult:
 
 def generate_figure(start, end, *, output_dir=None, data_dir=None,
                     context_padding_hours=None, trajectory_padding_hours=20,
-                    formats=('png','pdf','svg'), offline=False,
+                    formats=('png','pdf'), offline=False,
                     beta_convention='author', paper_limits=None, label=None, review_overlay=None,
                     wavelet_support_period_s=None, export_data=True):
     """Compute and save all eight panels for a UTC interval [start, end).

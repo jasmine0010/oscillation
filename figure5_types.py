@@ -61,3 +61,7 @@ class Figure5Result:
     validation_report_path: Path
     population_counts: Mapping[str, int]
     interval_status: tuple[Figure5IntervalStatus, ...]
+
+    @property
+    def pdf_path(self):
+        return self.figure_path.with_suffix('.pdf')

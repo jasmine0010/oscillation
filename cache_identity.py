@@ -29,7 +29,8 @@ def calculation_methods(directory=None):
     directory=Path(directory) if directory else Path(__file__).parent
     signatures={}
     selections={'data.py':None,'magnetic.py':None,'resampling.py':None,'wavelets.py':None,'config.py':None,'timeseries.py':None,
-                'spectra.py':{'exclude':{'draw'}},'trajectory.py':{'exclude':{'draw_trajectory'}},
+                'spectra.py':{'exclude':{'draw'}},
+                'trajectory.py':{'exclude':{'draw_trajectory','draw_solar_grid','draw_sun_symbol'}},
                 'video.py':{'include':{'trim_raw','PositionLookup','frame_metrics','calculate_frame'}}}
     for name,selection in selections.items():
         tree=ast.parse((directory/name).read_text(encoding='utf8'))

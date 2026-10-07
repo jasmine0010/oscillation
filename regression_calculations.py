@@ -48,7 +48,8 @@ VERIFIED_FILES_PATH = INPUT_ROOT / "verified_files.csv"
 DOWNLOAD_VALIDATION_PATH = INPUT_ROOT / "download_validation_report.json"
 DATA_ROOT = ROOT / "data"
 
-METHOD_VERSION = "figure5-generic-audited-v1"
+METHOD_VERSION = "regression-interpolated-energy-v2"
+ENERGY_QUARTILE_METHOD = "trapezoid-interpolated-v1"
 WINDOW_SECONDS = 4 * 60 * 60
 WINDOW_STEP_SECONDS = 15 * 60
 B_DT_SECONDS = 0.5
@@ -82,9 +83,6 @@ TADV_RATIO_MIN = 0.005
 TADV_RATIO_MAX = 0.2
 SIGMA_C_ABS_MIN = 0.75
 QTN_COVERAGE_THRESHOLD = 0.5
-SYNTHETIC_LIMIT_REFERENCE_MINUTES = 12.934114700888735
-E17_PERIOD_MID_REFERENCE_SECONDS = 115.36005921418631
-E17_PERIOD_PEAK_REFERENCE_SECONDS = 137.18700320464558
 SOLAR_RADIUS_KM = 695_700.0  # IAU 2015 nominal solar radius.
 MU0 = 4.0e-7 * math.pi
 PROTON_MASS_KG = 1.67262192369e-27
@@ -148,9 +146,9 @@ QTN_QUALITY = "density_quality_flag"
 # documented Fourier-period COI condition coi > 1/frequency, sums trace power,
 # multiplies by 2*dt, and trusts scales with >=50% of the window inside COI.
 # coi > scale remains a named sensitivity/self-test only.
-# ASSUMPTION 5 (v2): use discrete f*P(f) weights for both real and synthetic
-# spectra.  Select nearest cumulative 25/75 grid points and their geometric
-# midpoint; f_peak maximizes f*P on the same trusted grid.
+# ASSUMPTION 5: integrate P(f) df with trapezoidal quadrature and interpolate
+# cumulative 25/75 crossings, following Appendix A's energy integral. Their
+# geometric midpoint is f_mid; f_peak maximizes f*P on the trusted grid.
 # ASSUMPTION 6 (v2): per-window R is the arithmetic mean of Horizons samples
 # in the half-open four-hour interval [start, end).
 # ASSUMPTION 7 (v2): evaluate (R(t)-R_sun)/V_r(t) at valid native SPAN epochs,
@@ -178,7 +176,7 @@ ASSUMPTION_TEXT = [
     "primary MAG is metadata-valid fluxgate data; 0.5 s bins; >=95%; internal gaps <=60 s",
     "FIELDS flags reported; strict-zero and bits 2/8/16 masks are sensitivity diagnostics only",
     "PyCWT Morlet-6 dj=0.1; primary coi>Fourier period; >=50% inside; scale-COI test only",
-    "same discrete f*P 25/75/geometric-midpoint routine for real and synthetic spectra",
+    "same trapezoidal P df integral, interpolated 25/75 crossings and geometric midpoint for real and synthetic spectra",
     "window R is arithmetic mean of half-open [start,end) Horizons samples",
     "native-SPAN t_adv mean/sample SD; printed strict ratio primary; <=60 s support sensitivity",
     "QTN absent legacy schema accepts metadata-valid positive values; present schema accepts 1/2/4",
@@ -202,7 +200,7 @@ CSV_FIELDS = [
     "b_product_relevant_initial_valid_bins", "b_product_relevant_coverage_fraction",
     "b_product_relevant_max_missing_run_seconds", "passes_b_product_relevant_sensitivity",
     "coi_mode", "trusted_frequency_count", "trusted_frequency_min_hz", "trusted_frequency_max_hz",
-    "f25_hz_discrete", "f75_hz_discrete", "f_mid_hz", "period_mid_seconds",
+    "f25_hz", "f75_hz", "f_mid_hz", "period_mid_seconds",
     "f_peak_hz", "period_peak_seconds",
     "horizons_samples", "r_mean_km", "r_mean_rsun",
     "span_window_records", "span_vr_valid_samples", "span_quality_counts_json",
@@ -1027,18 +1025,8 @@ def magnetic_mask_sensitivity_metrics(bin_count: np.ndarray, label: str) -> dict
     }
 
 
-def nearest_discrete_energy_frequency(frequency: np.ndarray, psd: np.ndarray, quantile: float) -> float:
-    weights = np.asarray(frequency, dtype=float) * np.asarray(psd, dtype=float)
-    total = float(np.sum(weights))
-    if not math.isfinite(total) or total <= 0.0:
-        raise ValueError("non-positive discrete f*P energy")
-    cumulative = np.cumsum(weights) / total
-    index = int(np.argmin(np.abs(cumulative - quantile)))
-    return float(frequency[index])
-
-
-def discrete_factor_metrics(frequency: np.ndarray, psd: np.ndarray) -> dict[str, Any]:
-    """One shared 25/75/geometric-midpoint routine for real and synthetic PSDs."""
+def energy_factor_metrics(frequency: np.ndarray, psd: np.ndarray) -> dict[str, Any]:
+    """Appendix A energy integral with interpolated quartile frequencies."""
     frequency = np.asarray(frequency, dtype=float)
     psd = np.asarray(psd, dtype=float)
     good = np.isfinite(frequency) & (frequency > 0.0) & np.isfinite(psd) & (psd > 0.0)
@@ -1047,19 +1035,25 @@ def discrete_factor_metrics(frequency: np.ndarray, psd: np.ndarray) -> dict[str,
     frequency, psd = frequency[order], psd[order]
     if len(frequency) < 2:
         raise ValueError("fewer than two trusted positive PSD frequencies")
-    f25 = nearest_discrete_energy_frequency(frequency, psd, 0.25)
-    f75 = nearest_discrete_energy_frequency(frequency, psd, 0.75)
+    if np.any(np.diff(frequency) <= 0.0):
+        raise ValueError("trusted frequencies must be distinct")
+    increments = np.diff(frequency) * (psd[:-1] + psd[1:]) * 0.5
+    cumulative = np.r_[0.0, np.cumsum(increments)]
+    total = float(cumulative[-1])
+    if not math.isfinite(total) or total <= 0.0:
+        raise ValueError("non-positive integrated spectral energy")
+    f25, f75 = np.interp([0.25, 0.75], cumulative / total, frequency)
     f_mid = math.sqrt(f25 * f75)
     weights = frequency * psd
     f_peak = float(frequency[int(np.argmax(weights))])
     if not (frequency[0] <= f25 <= f75 <= frequency[-1]):
-        raise AssertionError("discrete energy boundaries are unordered")
+        raise AssertionError("interpolated energy boundaries are unordered")
     return {
         "trusted_frequency_count": int(len(frequency)),
         "trusted_frequency_min_hz": float(frequency[0]),
         "trusted_frequency_max_hz": float(frequency[-1]),
-        "f25_hz_discrete": f25,
-        "f75_hz_discrete": f75,
+        "f25_hz": float(f25),
+        "f75_hz": float(f75),
         "f_mid_hz": f_mid,
         "period_mid_seconds": 1.0 / f_mid,
         "f_peak_hz": f_peak,
@@ -1118,7 +1112,7 @@ def morlet_trace_metrics(
         & np.isfinite(psd_sum) & (psd_sum >= 0.0)
         & (inside_fraction >= MIN_INSIDE_COI_FRACTION)
     )
-    metrics = discrete_factor_metrics(reference_freqs[trusted], psd_sum[trusted])
+    metrics = energy_factor_metrics(reference_freqs[trusted], psd_sum[trusted])
     metrics["coi_mode"] = coi_mode
     return metrics
 
@@ -1134,7 +1128,7 @@ def synthetic_power_law_metrics(coi_mode: str = PRIMARY_COI_MODE) -> dict[str, A
     inside_fraction = np.asarray([np.mean(coi > value) for value in thresholds], dtype=float)
     trusted = inside_fraction >= MIN_INSIDE_COI_FRACTION
     power = np.asarray(frequencies[trusted], dtype=float) ** (-5.0 / 3.0)
-    result = discrete_factor_metrics(np.asarray(frequencies)[trusted], power)
+    result = energy_factor_metrics(np.asarray(frequencies)[trusted], power)
     result["coi_mode"] = coi_mode
     result["period_mid_minutes"] = float(result["period_mid_seconds"]) / 60.0
     return result

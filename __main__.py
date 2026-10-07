@@ -14,7 +14,7 @@ def main():
                    help='Measured time padding for CoI support; does not truncate the spectrum (e.g. 0.25 180).')
     p.add_argument('--trajectory-padding-hours',type=float,default=20)
     p.add_argument('--formats',nargs='+',choices=['png','pdf','svg'],default=['png','pdf','svg'])
-    p.add_argument('--beta-convention',choices=['author','cdf'],default='author')
+    p.add_argument('--beta-convention',choices=['author','cdf'],default='cdf')
     p.add_argument('--label')
     p.add_argument('--paper-limits',action=argparse.BooleanOptionalAction,default=None)
     args=vars(p.parse_args())

@@ -3,27 +3,28 @@
 __all__=['generate_figure','FigureResult','generate_video','VideoResult',
          'generate_encounter_videos','EncounterBatchResult',
          'identify_two_minute_intervals','DetectionConfig','DetectionResult','finalize_saved']
+__all__ += ['render_saved_figure']
 __all__ += ['generate_figure5','render_figure5','Figure5Interval','Figure5Settings',
             'Figure5IntervalStatus','Figure5Result','Figure5Config']
-__all__ += ['generate_gaussianity','GaussianitySettings','GaussianityResult']
+__all__ += ['generate_gaussianity','render_gaussianity','GaussianitySettings','GaussianityResult']
 
 
 def __getattr__(name):
-    if name in ('generate_gaussianity','GaussianitySettings','GaussianityResult'):
-        from .gaussianity import generate_gaussianity, GaussianitySettings, GaussianityResult
+    if name in ('generate_gaussianity','render_gaussianity','GaussianitySettings','GaussianityResult'):
+        from .gaussianity import generate_gaussianity, render_gaussianity, GaussianitySettings, GaussianityResult
         return {'generate_gaussianity':generate_gaussianity,'GaussianitySettings':GaussianitySettings,
-                'GaussianityResult':GaussianityResult}[name]
-    if name in ('generate_figure','FigureResult'):
-        from .api import FigureResult, generate_figure
-        return {'generate_figure':generate_figure,'FigureResult':FigureResult}[name]
+                'GaussianityResult':GaussianityResult,'render_gaussianity':render_gaussianity}[name]
+    if name in ('generate_figure','render_saved_figure','FigureResult'):
+        from .synopsis_api import FigureResult, generate_figure, render_saved_figure
+        return {'generate_figure':generate_figure,'render_saved_figure':render_saved_figure,'FigureResult':FigureResult}[name]
     if name in ('generate_figure5','render_figure5'):
-        from .figure5_api import generate_figure5, render_figure5
+        from .regression_api import generate_figure5, render_figure5
         return {'generate_figure5':generate_figure5,'render_figure5':render_figure5}[name]
     if name=='Figure5Config':
-        from .figure5_render import Figure5Config
+        from .regression_plotting import Figure5Config
         return Figure5Config
     if name in ('Figure5Interval','Figure5Settings','Figure5IntervalStatus','Figure5Result'):
-        from .figure5_types import Figure5Interval,Figure5Settings,Figure5IntervalStatus,Figure5Result
+        from .regression_types import Figure5Interval,Figure5Settings,Figure5IntervalStatus,Figure5Result
         return {'Figure5Interval':Figure5Interval,'Figure5Settings':Figure5Settings,
                 'Figure5IntervalStatus':Figure5IntervalStatus,'Figure5Result':Figure5Result}[name]
     if name=='finalize_saved':

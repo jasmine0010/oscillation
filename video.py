@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import numpy as np
 from matplotlib.ticker import MaxNLocator
 from scipy.optimize import minimize_scalar
-from .api import _RUN_LOCK
+from .synopsis_api import _RUN_LOCK
 from .config import PROJECT, make_config, utc
 from .data import Archive, bin_mean
 from .magnetic import magnetic_mean, WEIGHTS
@@ -28,9 +28,9 @@ from .timeseries import load_series, scalogram
 from .resampling import spectral_samples, SPECTRAL_DT, PREPROCESSING
 from .cache_io import save_arrays
 from .trajectory import compute_trajectory
-from .plotting import plot_figure
+from .synopsis_plotting import plot_figure
 from .cache_identity import science_identity, find_compatible_caches, import_calculation
-from .rendering import PersistentRenderer
+from .animation_renderer import PersistentRenderer
 from .colors import color_settings, invariant_axes
 
 
@@ -161,28 +161,41 @@ def calculate_frame(raw,cfg,archive):
 
 def save_calculation(path,payload,key):
     arrays={'half':payload['half']}
-    for group in ['series','spectrum','wavelet']:
-        for name,value in (payload[group] or {}).items():
+    for group in ['series','spectrum','wavelet','plotting']:
+        for name,value in (payload.get(group) or {}).items():
             if isinstance(value,np.ndarray): arrays[group+'__'+name]=value
     metadata={k:payload[k] for k in ['metrics','meta']}
     metadata['spectrum_stats']=None if payload['spectrum'] is None else payload['spectrum']['stats']
     metadata['spectrum_meta']=None if payload['spectrum'] is None else payload['spectrum']['meta']
+    metadata['group_metadata']={group:{name:value for name,value in (payload.get(group) or {}).items()
+        if not isinstance(value,np.ndarray) and name not in ('stats','meta','wavelet')}
+        for group in ('series','spectrum','wavelet')}
+    if 'plotting_meta' in payload: metadata['plotting_meta']=payload['plotting_meta']
     temporary=path.with_suffix('.partial.npz')
     save_arrays(temporary,arrays); temporary.replace(path)
-    write_json(path.with_suffix('.json'),dict(key=key,sha256=file_hash(path),**metadata))
+    from .cache_identity import digest
+    receipt=clean(dict(key=key,sha256=file_hash(path),**metadata))
+    write_json(path.with_suffix('.json'),dict(receipt,metadata_sha256=digest(receipt)))
 
 
 def load_calculation(path,key):
     try:
         meta=json.loads(path.with_suffix('.json').read_text())
+        if 'metadata_sha256' in meta:
+            from .cache_identity import digest
+            checksum=meta.pop('metadata_sha256')
+            if digest(meta)!=checksum:return None
         if meta['key']!=key or meta['sha256']!=file_hash(path): return None
         with np.load(path,allow_pickle=False) as archive:
             arrays=dict(archive)
-        groups={group:{k.split('__',1)[1]:v for k,v in arrays.items() if k.startswith(group+'__')} for group in ['series','spectrum','wavelet']}
+        groups={group:{k.split('__',1)[1]:v for k,v in arrays.items() if k.startswith(group+'__')} for group in ['series','spectrum','wavelet','plotting']}
+        for group,values in meta.get('group_metadata',{}).items():groups[group].update(values)
         if groups['spectrum']:
             groups['spectrum'].update(stats=meta['spectrum_stats'],meta=meta['spectrum_meta'])
-        return dict(series=groups['series'],half=arrays['half'],spectrum=groups['spectrum'] or None,
+        result=dict(series=groups['series'],half=arrays['half'],spectrum=groups['spectrum'] or None,
                     wavelet=groups['wavelet'] or None,meta=meta['meta'],metrics=meta['metrics'])
+        if 'plotting_meta' in meta: result.update(plotting=groups['plotting'],plotting_meta=meta['plotting_meta'])
+        return result
     except (OSError,ValueError,KeyError):
         return None
 
@@ -309,7 +322,7 @@ def find_perihelion(archive,start,end):
 
 def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,output_fps=30,
                    output_dir=None,data_dir=None,offline=False,context_padding_hours=None,
-                   trajectory_padding_hours=12,beta_convention='author',label='PSP',
+                   trajectory_padding_hours=12,beta_convention='cdf',label='PSP',
                    perihelion_time=None,pilot_centers=None,pilot_only=False,workers=2,
                    renderer='persistent',legacy_cache_snapshot=None,
                    spectrogram_color_scale='dynamic',spectrogram_percentile=99.5,
@@ -477,6 +490,10 @@ def generate_video(start,end,*,window_hours=4,step_minutes=5,analysis_fps=5,outp
                 video=dict(limits=limits,subtitle='',perihelion_time=peri,color_settings=render_settings),save=False)
             still_files = save_figure(still,destination/name)
             plt.close(still)
+            from .synopsis_api import _save_plot_bundle
+            _save_plot_bundle(replace(configs[still_index], output_dir=destination), archive, payload, trajectory, name=name+'_plotting_data',
+                video=dict(limits=limits, subtitle='', perihelion_time=peri, color_settings=render_settings),
+                calculation_identity=identity)
             representative = still_files['png']
             metrics_path=destination/f'{name}_metrics.csv'
             with metrics_path.open('w',newline='') as stream:
@@ -550,8 +567,8 @@ Full-cadence inputs retain exact component sums/counts and independent raw-magni
 at 0.5 seconds, preserving raw-sample-weighted 5/60-second diagnostics. Native regularization and
 post-filter sampling interpolate only within continuous valid runs, never across magnetic gaps.
 Source, filtering and cadence changes invalidate scientific caches independently of coloring.
-Beta convention: {settings['beta_convention']}; 'author' uses TEMP/3, whereas 'cdf' uses the archived scalar TEMP directly.
-Cross-helicity retains the inferred one-hour background and one-minute energy average.
+Beta convention: {settings['beta_convention']}; default 'cdf' computes physical proton beta using TEMP=trace(T_tensor)/3 directly. Explicit legacy 'author' divides physical beta by three again.
+Cross-helicity uses a ten-minute background and one-minute energy average.
 These reconstruction assumptions are documented in docs/METHODS.md at the project root.
 
 The full movie uses {settings['analysis_fps']} analysis images per second, repeated to {settings['output_fps']} encoded fps,
@@ -573,7 +590,7 @@ def main():
     parser.add_argument('--analysis-fps',type=int,default=5); parser.add_argument('--output-fps',type=int,default=30)
     parser.add_argument('--output-dir'); parser.add_argument('--data-dir'); parser.add_argument('--offline',action='store_true')
     parser.add_argument('--context-padding-hours',type=float); parser.add_argument('--trajectory-padding-hours',type=float,default=12)
-    parser.add_argument('--beta-convention',choices=['author','cdf'],default='author'); parser.add_argument('--label',default='PSP')
+    parser.add_argument('--beta-convention',choices=['author','cdf'],default='cdf'); parser.add_argument('--label',default='PSP')
     parser.add_argument('--perihelion-time',help="UTC timestamp or 'auto'; omitted by default")
     parser.add_argument('--pilot-only',action='store_true'); parser.add_argument('--pilot-centers',nargs='*')
     parser.add_argument('--workers',type=int,default=2)

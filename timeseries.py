@@ -23,6 +23,21 @@ def moving_mean(x, samples):
 
 
 
+def cross_helicity(raw, start, end, density):
+    """Ten-minute background, then a 60-second Elsasser-energy average."""
+    pad0, pad1 = start-np.timedelta64(10,'m'), end+np.timedelta64(10,'m')
+    bp = magnetic_mean(raw,DT,pad0,pad1)
+    vp = _bin_mean(raw['st'],raw['v'],DT,pad0,pad1)
+    trim = slice(120, -120)
+    db = (bp-moving_mean(bp,120))[trim]*1e-9/np.sqrt(mu_0*proton_mass*density[:,None]*1e6)/1e3
+    dv = (vp-moving_mean(vp,120))[trim]
+    ep = np.sum((dv+db)**2, axis=1)
+    em = np.sum((dv-db)**2, axis=1)
+    raw_sigma = (ep-em)/(ep+em)
+    epm, emm = moving_mean(ep,12), moving_mean(em,12)
+    return (epm-emm)/(epm+emm), raw_sigma
+
+
 def load_series(raw,cfg,archive,*,export=True,strict=True):
     ROOT, START, END = cfg.output_dir, cfg.context_start, cfg.context_end
     seconds = lambda t: (t-START)/np.timedelta64(1,'s')
@@ -47,8 +62,8 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
     va = bm*1e-9/np.sqrt(mu_0*proton_mass*density*1e6)/1e3
     # TEMP is already tr(T)/3 in this official CDF; do not divide by 3 again.
     beta_physical = 2*mu_0*density*1e6*elementary_charge*temperature/(bm*1e-9)**2
-    # Reproduce the public author's loader: Vth=sqrt(2 e TEMP/m_p)/sqrt(3).
-    # Keep the CDF-metadata-consistent physical value in a separate export column.
+    # Explicit legacy 'author' mode alone reproduces the extra TEMP/3 division.
+    # Physical beta uses the scalar CDF temperature directly, including its export.
     beta = beta_physical/3 if cfg.beta_convention=='author' else beta_physical
     xyz = archive.positions(t)
     r = np.linalg.norm(xyz, axis=1)
@@ -56,19 +71,7 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
     tau = np.divide((r-1)*R_SUN_KM, v[:,0]*3600, out=np.full(len(r),np.nan), where=v[:,0]>0)
     vphi = bin_mean(st, sc_velocity[:,1], DT)
     contamination_period = 3*1700*r/np.abs(vphi)
-    # Background from a padded interval avoids truncated hour windows on plot edges.
-    pad0, pad1 = START-np.timedelta64(1,'h'), END+np.timedelta64(1,'h')
-    bp = magnetic_mean(raw,DT,pad0,pad1)
-    vp = bin_mean(st, velocity, DT, pad0, pad1)
-    trim = slice(720, -720)
-    db = (bp-moving_mean(bp,720))[trim]*1e-9/np.sqrt(mu_0*proton_mass*density[:,None]*1e6)/1e3
-    dv = (vp-moving_mean(vp,720))[trim]
-    ep = np.sum((dv+db)**2, axis=1)
-    em = np.sum((dv-db)**2, axis=1)
-    raw_sigma = (ep-em)/(ep+em)
-    # Finite one-minute energy average, stated as an inferred setting in the note.
-    epm, emm = moving_mean(ep,12), moving_mean(em,12)
-    sigma = (epm-emm)/(epm+emm)
+    sigma, raw_sigma = cross_helicity(raw, START, END, density)
     if strict and not np.isfinite(sigma).any():
         raise ValueError('No valid velocity/magnetic fluctuation pairs for cross-helicity.')
     if np.isfinite(sigma).any():
@@ -91,9 +94,9 @@ def load_series(raw,cfg,archive,*,export=True,strict=True):
     sel = (t>=cfg.start)&(t<cfg.end)
     meta = dict(context_start_utc=str(START),context_end_utc_exclusive=str(END),
                 plasma_cadence_s=DT, wavelet_cadence_s=SPECTRAL_DT,
-                cross_helicity_background_s=3600,cross_helicity_energy_average_s=60,
+                cross_helicity_background_s=600,cross_helicity_energy_average_s=60,
                 cross_helicity_sign='positive correlation of delta_V and delta_B/sqrt(mu0*rho)',
-                cross_helicity_settings_status='inferred; exact figure settings unpublished',
+                cross_helicity_settings_status='10-minute background; 60-second energy average retained',
                 temperature_definition='CDF TEMP = trace(T_TENSOR_INST)/3',
                 plotted_beta_temperature='TEMP/3' if cfg.beta_convention=='author' else 'TEMP',
                 physical_beta_export='beta_CDF_temperature uses TEMP without further division',

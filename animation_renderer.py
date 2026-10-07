@@ -8,11 +8,11 @@ import numpy as np
 import pycwt
 from matplotlib.ticker import FixedLocator, FuncFormatter
 from matplotlib.transforms import Affine2D
-from .plotting import plot_figure, display_time
+from .synopsis_plotting import plot_figure, display_time
 from .spectra import plt
 from .colors import color_settings, spectrogram_colors, apply_colors
 from copy import deepcopy
-from .style import interval_title, TITLE_SIZE
+from .style import interval_title, LABEL_SIZE, COLORBAR_TITLE_PAD
 
 
 class PersistentRenderer:
@@ -28,7 +28,7 @@ class PersistentRenderer:
             fig=plot_figure(cfg,self.archive,payload['series'],payload['half'],payload['meta'],payload['wavelet'],
                 spectrum=payload['spectrum'],trajectory=self.trajectory,
                 video=dict(limits=self.limits,subtitle=subtitle,perihelion_time=self.peri,color_settings=self.colors),save=False)
-            self.templates[topology]=_Template(fig,cfg,payload,self.peri)
+            self.templates[topology]=_Template(fig,cfg,payload)
         template=self.templates[topology]
         template.update(cfg,payload,subtitle,self.archive,self.limits,self.colors)
         return template.fig
@@ -39,8 +39,8 @@ class PersistentRenderer:
 
 
 class _Template:
-    def __init__(self,fig,cfg,payload,peri):
-        self.fig=fig; self.peri=peri
+    def __init__(self,fig,cfg,payload):
+        self.fig=fig
         self.axb,self.spec_twin,self.axa=fig.axes[:3]
         self.axes=fig.axes[4:10]
         self.bf,self.bg,self.bh=fig.axes[11:14]
@@ -61,12 +61,6 @@ class _Template:
         self.reference_lines=ad.lines[offset:offset+2] if has_spectrum else []
         self.contamination=ad.lines[offset+2*int(has_spectrum)]
         self.wavelet_start=float(cfg.hours(cfg.context_start))
-        self.peri_lines=[]
-        if peri is not None:
-            for axis in self.axes:
-                existing=[line for line in axis.lines if line.get_color()=='#7b3294']
-                line=existing[0] if existing else axis.axvline(0,color='#7b3294',ls=':',alpha=.8,zorder=6)
-                self.peri_lines.append(line)
 
     def update(self,cfg,payload,subtitle,archive,limits,colors):
         series,half,wl,spectrum=payload['series'],payload['half'],payload['wavelet'],payload['spectrum']
@@ -95,15 +89,12 @@ class _Template:
                             (self.tau,series['tau']),(self.bh.lines[0],series['R'])):
             line.set_data(t,values)
         self.axes[0].set_title(interval_title(cfg.label,cfg.start,cfg.end),
-                               loc='left',fontsize=TITLE_SIZE,pad=34)
+                               loc='left',fontsize=self.axes[0]._left_title.get_fontsize(),
+                               pad=self.fig._evolution_title_pad).set_verticalalignment('bottom')
         stream_t=np.r_[np.arange(cfg.start,cfg.end,np.timedelta64(60,'s')),cfg.end]
         positions=archive.positions(stream_t)
         self.cyan.set_data(positions[:,0],positions[:,1])
         self.contamination.set_data(t,series['contamination_period'])
-        if self.peri is not None:
-            when=float(cfg.hours(self.peri))
-            for line in self.peri_lines:
-                line.set_xdata([when,when]); line.set_visible(x0<=when<=x1)
         if wl is not None:
             self.mesh.set_array(wl['power_nT2'])
             # The grid is identical within a sequence; translate its time origin.

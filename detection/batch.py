@@ -22,7 +22,7 @@ def main(argv=None):
     numbers = args.encounters or list(range(args.first, args.last + 1))
     if any(not 10<=n<=27 for n in numbers) or len(set(numbers))!=len(numbers):
         parser.error('Choose distinct encounters E10 through E27.')
-    output = ROOT / 'output/two_minute_detection/encounters'
+    output = ROOT / 'work/results/oscillation'
     output.mkdir(parents=True,exist_ok=True)
     saved = output / 'batch_report.json'
     report = json.loads(saved.read_text(encoding='utf8')) if saved.exists() else []
@@ -34,7 +34,9 @@ def main(argv=None):
     for number in numbers:
         index = next((i for i, r in enumerate(report) if r['encounter'] == f'E{number}'))
         label = f'E{number}'
-        path = ROOT / f'output/encounter_videos/e{number}/evolution_manifest.json'
+        path = ROOT / f'work/results/encounter_videos/e{number}/evolution_manifest.json'
+        if not path.exists():
+            path = ROOT / f'output/encounter_videos/e{number}/evolution_manifest.json'
         report[index]['status'] = 'running'
         save_review(output,report)
         print(f'{label}: starting encounter detection',flush=True)

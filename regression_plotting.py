@@ -16,13 +16,7 @@ import numpy as np
 
 RADIAL_BIN_CENTERS = np.array([12.3,14.0,16.0,18.3,21.0,24.0,27.5,31.3,35.9,41.0,47.0,53.7,61.5,70.2])
 ADVECTION_BIN_CENTERS = np.array([5.94,6.92,8.03,9.35,10.86,12.65,14.69,17.11,19.87,23.14,26.88,31.30,36.46,42.34,49.31])
-SAVE_DPI = 200
-ONE_PIXEL_POINTS = 72.0 / SAVE_DPI
-
-
-def _thicker(width: float) -> float:
-    """Add one output pixel to a Matplotlib width expressed in points."""
-    return width + ONE_PIXEL_POINTS
+from .style import RC, DPI as SAVE_DPI, LINE_WIDTH, apply_style
 
 
 @dataclass(frozen=True)
@@ -109,15 +103,11 @@ def _tracks(rows,label,intervals):
 def plot(rows,alfvenic,config,path,*,track_rows=None,track_intervals=None,minimum_bin_count=1):
     intervals={} if track_intervals is None else track_intervals
     tracks={label:_tracks(track_rows if track_rows is not None else rows,label,intervals) for label in intervals}
-    text_size=10; title_size=11; panel_size=14
-    style={'font.family':'sans-serif','font.sans-serif':['Arial','DejaVu Sans'],'font.size':text_size,
-        'axes.titlesize':text_size,'axes.labelsize':text_size,'xtick.labelsize':text_size,'ytick.labelsize':text_size,
-        'legend.fontsize':text_size,'axes.linewidth':_thicker(.65),'axes.edgecolor':'.28','mathtext.fontset':'dejavusans',
-        'xtick.major.width':_thicker(.6),'ytick.major.width':_thicker(.6),
-        'xtick.minor.width':_thicker(.45),'ytick.minor.width':_thicker(.45),
-        'savefig.facecolor':'white'}
-    with plt.rc_context(style):
-        fig,axes=plt.subplots(2,2,figsize=(9.16,7.59),sharey=False)
+    with plt.rc_context(dict(RC, **{'axes.edgecolor':'.28', 'savefig.facecolor':'white',
+                                  'lines.linewidth':LINE_WIDTH,
+                                  'lines.markeredgewidth':LINE_WIDTH})):
+        fig,axes=plt.subplots(2,2,figsize=(7.2,5.966),sharey=False)
+        fig._geometry_scale = .7860262009
         specs=[(rows,'heliocentric_distance_Rsun','(a)',config.radial_centers,False),
                (alfvenic,'heliocentric_distance_Rsun','(b)',config.radial_centers,True),
                (rows,'advection_hours','(c)',config.advection_centers,False),
@@ -125,13 +115,12 @@ def plot(rows,alfvenic,config,path,*,track_rows=None,track_intervals=None,minimu
         for ax,(subset,key,label,centers,show_tracks) in zip(axes.flat,specs):
             x=np.array([np.nan if row.get(key) is None else row[key] for row in subset],float)
             y=np.array([row['midpoint_period_s']/60 for row in subset],float)
-            ax.scatter(x,y,s=14,facecolors='none',edgecolors=(0,0,0,.10),linewidths=_thicker(.5),rasterized=True,zorder=1)
+            ax.scatter(x,y,s=14,facecolors='none',edgecolors=(0,0,0,.10),linewidths=LINE_WIDTH,rasterized=True,zorder=1)
             track_handles=[]
             if show_tracks:
                 for track_label,track in tracks.items():
                     handle,=ax.plot([row[key] for row in track],[row['midpoint_period_s']/60 for row in track],
-                        'o--',color=intervals[track_label]['color'],lw=_thicker(.75),ms=1.35,
-                        mew=_thicker(0),alpha=.9,label=track_label,zorder=2)
+                        'o--',color=intervals[track_label]['color'],ms=1.35,alpha=.9,label=track_label,zorder=2)
                     track_handles.append(handle)
             summary_centers=_extended_centers(centers,subset,key) if config.extend_bins_to_data else centers
             summary=binned(subset,key,summary_centers,minimum_bin_count)
@@ -140,10 +129,9 @@ def plot(rows,alfvenic,config,path,*,track_rows=None,track_intervals=None,minimu
             mean=None
             if len(summary):
                 mean=ax.errorbar(summary[:,0],summary[:,1],yerr=[summary[:,1]-summary[:,2],summary[:,3]-summary[:,1]],
-                    fmt='o--',color='#d62728',lw=_thicker(.85),elinewidth=_thicker(.85),
-                    markeredgewidth=_thicker(1.0),ms=2.6,capsize=2.6,capthick=_thicker(.85),zorder=4)
-            limit=ax.axhline(13,color='black',ls='-.',lw=_thicker(.8),zorder=3)
-            for value in (3,5):ax.axhline(value,color='.48',ls='--',lw=_thicker(.7),zorder=0)
+                    fmt='o--',color='#d62728',ms=2.6,capsize=2.6,zorder=4)
+            limit=ax.axhline(13,color='black',ls='-.',zorder=3)
+            for value in (3,5):ax.axhline(value,color='.48',ls='--',zorder=0)
             ax.set_xscale('log');ax.set_yscale('log')
             if config.axis_mode=="fixed":
                 ax.set_ylim(config.period_limits)
@@ -163,19 +151,21 @@ def plot(rows,alfvenic,config,path,*,track_rows=None,track_intervals=None,minimu
             limits=fixed_limits if config.axis_mode=="fixed" else _padded_log_limits(subset,key,config.axis_margin_fraction)
             ax.set_xlim(limits);ax.xaxis.set_major_locator(FixedLocator(xticks));ax.xaxis.set_major_formatter(FixedFormatter(list(map(str,xticks))))
             ax.xaxis.set_minor_formatter(NullFormatter())
-            ax.text(.025,.965,label,transform=ax.transAxes,ha='left',va='top',fontsize=panel_size)
+            ax.text(.025,.965,label,transform=ax.transAxes,ha='left',va='top')
             handles=[];labels=[]
-            if mean is not None:handles.append(Line2D([],[],color='#d62728',ls='--',lw=_thicker(.85),
-                marker='o',markersize=2.6,markeredgewidth=_thicker(1.0)));labels.append('Binned Mean')
+            if mean is not None:handles.append(Line2D([],[],color='#d62728',ls='--',
+                marker='o',markersize=2.6));labels.append('Binned Mean')
             if show_tracks:handles.extend(track_handles);labels.extend(intervals)
             handles.append(limit);labels.append('4Hr-Win Limit: 13 min')
-            ax.legend(handles,labels,frameon=False,loc='lower right',handlelength=2.15,borderpad=.25,labelspacing=.32,handletextpad=.6)
-            ax.tick_params(which='major',direction='out',length=3,width=_thicker(.6),labelleft=True,pad=2,colors='.18')
-            ax.tick_params(which='minor',direction='out',length=1.7,width=_thicker(.45),colors='.18')
-        axes[0,0].set_title(f'4-Hour Sliding Window, N={len(rows)}',fontsize=title_size,pad=3)
-        axes[0,1].set_title(r'$|\sigma_c|>0.75$ & $\eta_{QTN}>50\%$, N='+str(len(alfvenic)),fontsize=title_size,pad=3)
-        for ax in axes[:,0]:ax.set_ylabel(r'$1/f_{mid}$ [min]',fontsize=title_size)
-        for ax in axes[0,:]:ax.set_xlabel(r'$R[R_{\odot}]$',fontsize=title_size,labelpad=1)
-        for ax in axes[1,:]:ax.set_xlabel(r'$\tau_{adv}$ [Hr]',fontsize=title_size,labelpad=1)
+            ax.legend(handles,labels,frameon=False,loc='lower right')
+            ax.tick_params(direction='out',labelleft=True,colors='.18')
+        axes[0,0].set_title(f'4-Hour Sliding Window, N={len(rows)}')
+        axes[0,1].set_title(r'$|\sigma_c|>0.75$ & $\eta_{QTN}>50\%$, N='+str(len(alfvenic)))
+        for ax in axes[:,0]:ax.set_ylabel(r'$1/f_{mid}$ [min]')
+        for ax in axes[0,:]:ax.set_xlabel(r'$R[R_{\odot}]$')
+        for ax in axes[1,:]:ax.set_xlabel(r'$\tau_{adv}$ [Hr]')
         fig.subplots_adjust(left=.062,right=.982,bottom=.064,top=.964,wspace=.10,hspace=.15)
-        fig.savefig(path,dpi=SAVE_DPI);plt.close(fig)
+        apply_style(fig)
+        from .figure_export import save_figure
+        save_figure(fig, Path(path).with_suffix(''))
+        plt.close(fig)

@@ -81,7 +81,7 @@ def smooth_fft(f, p):
 
 
 def draw(ff, pf, fs, ps, f, p, stats, fig=None, rect=None, save=True):
-    from .style import RC, THIN_LINE_WIDTH
+    from .style import RC, LINE_WIDTH, THIN_LINE_WIDTH
     plt.rcParams.update(RC)
     plt.rcParams.update({'path.simplify': False})
     # Square plotting area, matching the original panel's proportions.
@@ -92,43 +92,43 @@ def draw(ff, pf, fs, ps, f, p, stats, fig=None, rect=None, save=True):
     ax.set(xscale='log', yscale='log', xlim=(4.2e-5, 1.6), ylim=(.2, 3e9))
     twin.set_ylim(0, 1)
     ax.axvspan(4.2e-5, stats['coi50_grid_cutoff_hz'], color='0.65', alpha=.10, lw=0)
-    ax.axvspan(stats['q25_hz'], stats['q75_hz'], color='C2', alpha=.075, lw=0)
-    ax.plot(ff[1:], pf[1:], color='C0', alpha=.62, lw=THIN_LINE_WIDTH)
-    ax.plot(fs, ps, '--', color='C2', alpha=.8)
+    ax.axvspan(stats['q25_hz'], stats['q75_hz'], color='green', alpha=.08, lw=0)
+    ax.plot(ff[1:], pf[1:], color='#6fa6cc', alpha=1, lw=THIN_LINE_WIDTH)
+    ax.plot(fs, ps, '--', color='C2', alpha=1)
     # The published log-log rectified curve is offset by approximately 100.
     # This is a display factor only; the CSV always contains physical f*PSD.
     reliable = f >= stats['coi50_grid_cutoff_hz']
-    ax.plot(f[reliable], (100 * f * p)[reliable], '--', color='C1', alpha=.65)
-    ax.plot(f, p, color='C1', alpha=.8)
+    ax.plot(f[reliable], (100 * f * p)[reliable], '--', color='C1', alpha=1)
+    ax.plot(f, p, color='C1', alpha=1)
     twin.plot(f[reliable], (f * p / stats['peak_rectified_power_nT2'])[reliable], '-.', color='0.45',
-              alpha=.8)
-    ax.axvline(stats['midpoint_frequency_hz'], color='r', ls='--', alpha=.8)
-    ax.axvline(stats['peak_frequency_hz'], color='k', ls='--')
+              alpha=1)
+    ax.axvline(stats['midpoint_frequency_hz'], color='#ff0000', ls='--', alpha=1, lw=LINE_WIDTH)
+    ax.axvline(stats['peak_frequency_hz'], color='black', ls='--', alpha=1, lw=LINE_WIDTH)
     ax.set_xlabel('Frequency [Hz]', labelpad=1)
     ax.set_ylabel(r'PSD [$nT^2\,\cdot\,Hz^{-1}$]', labelpad=2)
     ax.set_xticks(10.**np.arange(-4, 1))
     ax.xaxis.set_minor_locator(LogLocator(base=10, subs=np.arange(2, 10)))
     ax.set_yticks(10.**np.arange(1, 10, 2))
     ax.yaxis.set_major_formatter(LogFormatterMathtext())
-    ax.yaxis.set_minor_locator(LogLocator(base=10, subs=np.arange(2, 10), numticks=100))
+    ax.yaxis.set_minor_locator(LogLocator(base=10, subs=[]))
     ax.yaxis.set_minor_formatter(NullFormatter())
-    ax.tick_params(which='major', length=3, width=.7, pad=2)
-    ax.tick_params(which='minor', length=1.6, width=.5)
+    ax.tick_params(which='major', length=3, pad=2)
+    ax.tick_params(which='minor', length=1.6)
     twin.set_yticks(np.arange(0, 1.01, .2))
-    twin.tick_params(length=3, width=.7, pad=2)
-    handles = [Line2D([], [], color='C0', alpha=.65),
-               Line2D([], [], color='C2', ls='--', alpha=.8),
-               Line2D([], [], color='C1', ls='--', alpha=.65),
-               Line2D([], [], color='C1', alpha=.8),
-               Line2D([], [], color='r', ls='--', alpha=.8),
-               Line2D([], [], color='k', ls='--')]
+    twin.tick_params(length=3, pad=2)
+    handles = [Line2D([], [], color='#6fa6cc', alpha=1),
+               Line2D([], [], color='C2', ls='--', alpha=1),
+               Line2D([], [], color='C1', ls='--', alpha=1),
+               Line2D([], [], color='C1', alpha=1),
+               Line2D([], [], color='#ff0000', ls='--', alpha=1, lw=LINE_WIDTH),
+               Line2D([], [], color='black', ls='--', alpha=1, lw=LINE_WIDTH)]
     labels = [r'$PSD_{FFT}$', r'$PSD_{FFT,\,smoothed}$', r'$f\cdot PSD_{WL}$',
               r'$PSD_{WL}$',
               r'$1/f_{mid} = %.1f\ s$' % stats['midpoint_period_s'],
               r'$1/f_{peak} = %.1f\ s$' % stats['peak_period_s']]
     ax.legend(handles, labels, loc='lower left', framealpha=.83,
               edgecolor='.8')
-    twin.legend([Patch(facecolor='.65', alpha=.15), Patch(facecolor='C2', alpha=.09),
+    twin.legend([Patch(facecolor='.65', alpha=.15), Patch(facecolor='green', alpha=.08),
                  Line2D([], [], color='.45', ls='-.')],
                 [r'$>50\%$ out of COI', r'$25\%-75\%$ Power', r'$P(f)\cdot f$'],
                 loc='upper right', framealpha=.85, edgecolor='.8')

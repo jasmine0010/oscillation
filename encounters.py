@@ -17,7 +17,7 @@ import math
 import re
 import numpy as np
 
-from .api import _RUN_LOCK
+from .synopsis_api import _RUN_LOCK
 from .config import PROJECT, make_config, utc
 from .data import Archive, daily_spec
 from .video import atomic_replace, digest, file_hash, find_perihelion, generate_video, schedule, write_json
@@ -184,7 +184,7 @@ def completed_receipt(path,request_key,data_dir):
 
 def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir=None,
         trajectory_hours=48,window_hours=4,step_minutes=5,analysis_fps=6,output_fps=30,
-        context_padding_hours=2,beta_convention='author',offline=False,workers=2,
+        context_padding_hours=2,beta_convention='cdf',offline=False,workers=2,
         preflight_only=False,pilot_only=False,renderer='persistent',legacy_cache_snapshot=None,
         resume_from=None,spectrogram_color_scale='dynamic',spectrogram_percentile=99.5,
         magnetic_product='full'):
@@ -333,7 +333,7 @@ def generate_encounter_videos(encounters=range(10,30),*,output_dir=None,data_dir
         'blocked_data/blocked_ephemeris means no video was fabricated. error includes its explicit cause. '
         'pilot_complete denotes only three checkpoints with provisional scales. '
         'Only complete denotes the full video. Re-run the same command to retry missing releases and resume.\n\n'
-        'Existing window-specific FFT/CWT, COI masks, author beta, QTN interpolation and inferred '
+        'Existing window-specific FFT/CWT, COI masks, physical proton beta, QTN interpolation and inferred '
         'cross-helicity averaging are retained. Right-axis rectified spectra are normalized per window; '
         'overlapping windows are not independent observations. No magnetic gaps are interpolated. '
         'See each video README and manifest for the methods, data hashes and full-decode validation.\n\n'
@@ -350,7 +350,7 @@ def main(argv=None):
     parser.add_argument('--step-minutes',type=float,default=5)
     parser.add_argument('--analysis-fps',type=int,default=6); parser.add_argument('--output-fps',type=int,default=30)
     parser.add_argument('--context-padding-hours',type=float,default=2)
-    parser.add_argument('--beta-convention',choices=['author','cdf'],default='author')
+    parser.add_argument('--beta-convention',choices=['author','cdf'],default='cdf')
     parser.add_argument('--offline',action='store_true'); parser.add_argument('--workers',type=int,default=2)
     parser.add_argument('--renderer',choices=['persistent','original'],default='persistent')
     parser.add_argument('--legacy-cache-snapshot')

@@ -13,15 +13,16 @@ from .magnetic import magnetic_mean
 
 def draw_solar_grid(ax, grid_end):
     """Shared synopsis decoration: discrete points and dashed major rings."""
+    from .style import LINE_WIDTH
     dot_angles = np.deg2rad(np.arange(0, 360, 5))
     for rr in np.arange(2, grid_end, max(1,int(np.ceil(grid_end/150)))):
         if rr % 10 == 0:
             ax.add_patch(Circle((0, 0), rr, fill=False, edgecolor='0.65',
-                                linestyle='--', alpha=.75, zorder=0))
+                                linewidth=LINE_WIDTH, linestyle='--', alpha=1, zorder=0))
         else:
             ax.plot(rr*np.cos(dot_angles), rr*np.sin(dot_angles),
-                    linestyle='none', marker='o', markersize=1.25,
-                    markeredgewidth=0, color='0.65', alpha=.55, zorder=0)
+                    linewidth=LINE_WIDTH, linestyle='none', marker='o', markersize=1.25,
+                    markeredgewidth=0, color='0.65', alpha=1, zorder=0)
 
 
 def draw_sun_symbol(ax, *, zorder=8):
@@ -42,7 +43,7 @@ def draw_trajectory(fig, rect, cbar_rect, t, x, y, xr, yr, vr, *, cfg, archive, 
     ax.set_ylabel(r'$Y[R_{\odot}]$', labelpad=0)
     ax.set_xticks(np.arange(-20, 11, 5))
     ax.set_yticks(np.arange(-10, 16, 5))
-    ax.tick_params(length=3, width=.7, pad=2)
+    ax.tick_params(length=3, pad=2)
     # Discrete dots every 5 degrees match the paper's sparse circular guides.
     # Keep the heavier dashed circles every 10 Rs unchanged.
     grid_end=41 if limits is None else int(np.ceil(max(abs(v) for k in ['trajectory_x','trajectory_y'] for v in limits[k])))+2

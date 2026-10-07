@@ -137,6 +137,8 @@ def import_calculation(donors,index,destination,key,load,save_record):
         if sha(target)!=record['sha256']:
             raise ValueError('Calculation changed during cache import')
         record.update(key=key,migrated_from=dict(directory=str(directory),key=old_key))
+        record.pop('metadata_sha256',None)
+        record['metadata_sha256']=digest(record)
         save_record(target.with_suffix('.json'),record)
         return payload
     return None

@@ -31,7 +31,7 @@ def write_csv(path,rows,fields):
 
 def candidate_figure(start,end,**kwargs):
     """Keep a valid candidate reviewable when only its extra MAG context fails."""
-    from ..api import generate_figure
+    from ..synopsis_api import generate_figure
     try:
         return (generate_figure(start, end, **kwargs), '')
     except ValueError as error:
@@ -407,7 +407,7 @@ def _detect_original_intervals(start,end,*,label='PSP',config=None,output_dir=No
         raise ValueError('Search endpoints must be ten-second UTC boundaries, at least five minutes apart.')
     if max_full_figures is not None and (not isinstance(max_full_figures,int) or max_full_figures<0):
         raise ValueError('max_full_figures must be None or a nonnegative integer.')
-    output = Path(output_dir) if output_dir else PROJECT / 'output/two_minute_detection' / f"{label.lower()}_{str(start.astype('datetime64[m]')).replace(':', '')}"
+    output = Path(output_dir) if output_dir else PROJECT / 'output/oscillation' / f"{label.lower()}_{str(start.astype('datetime64[m]')).replace(':', '')}"
     work = Path(work_dir) if work_dir else PROJECT / 'work/two_minute_detection'
     data = Path(data_dir) if data_dir else PROJECT / 'data'
     output = output.resolve()

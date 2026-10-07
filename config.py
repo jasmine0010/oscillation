@@ -85,7 +85,7 @@ class Config:
 
 def make_config(start, end, output_dir=None, data_dir=None, context_padding_hours=None,
                 trajectory_padding_hours=20, formats=('png','pdf','svg'), offline=False,
-                beta_convention='author', paper_limits=None, label=None, magnetic_product='full'):
+                beta_convention='cdf', paper_limits=None, label=None, magnetic_product='full'):
     start,end=utc(start),utc(end)
     if magnetic_product == 'reduced':
         raise ValueError('Reduced MAG cannot support anti-aliased 8 Hz spectra; use full or auto.')

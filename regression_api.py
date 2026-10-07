@@ -20,8 +20,9 @@ import numpy as np
 
 from .cache_identity import sha
 from .config import PROJECT, utc
-from .figure5_processor import (
+from .regression_calculations import (
     CSV_FIELDS as ENGINE_FIELDS,
+    ENERGY_QUARTILE_METHOD,
     EphemerisData,
     apply_decision_columns,
     configure,
@@ -32,14 +33,15 @@ from .figure5_processor import (
     load_span,
     prepare_cross_helicity,
     process_window,
+    synthetic_power_law_metrics,
     unavailable_day_intervals,
 )
-from .figure5_render import Figure5Config, plot
-from .figure5_types import Figure5Interval, Figure5IntervalStatus, Figure5Result, Figure5Settings
+from .regression_plotting import Figure5Config, plot
+from .regression_types import Figure5Interval, Figure5IntervalStatus, Figure5Result, Figure5Settings
 
 
-METHOD = "huang-figure5-generic-audited-v4-deterministic-sources-explicit-gaps"
-RENDER_METHOD = "huang-figure5-published-style-discrete-v17-circle-opacity-0.10"
+METHOD = "huang-regression-v5-interpolated-energy"
+RENDER_METHOD = "huang-regression-v19-paper-range-bins"
 BASELINE_DIR = PROJECT / "data" / "derived" / "figure5_processor_v2"
 INPUT_DIR = PROJECT / "data" / "figure5_inputs"
 PAPER_COUNTS = {"initial": 26625, "cleaned": 25643, "alfvenic": 7237}
@@ -214,6 +216,9 @@ def _verify_bound_sources(start: datetime, end: datetime, data_dir: Path) -> Non
 
 def _baseline_rows_for(label: str, start: datetime, end: datetime, settings: Figure5Settings,
                        data_dir: Path, offline: bool):
+    manifest = json.loads((BASELINE_DIR / "window_table_manifest.json").read_text(encoding="utf8"))
+    if manifest.get("energy_quartile_method") != ENERGY_QUARTILE_METHOD:
+        return None, manifest
     if settings != DEFAULT_SETTINGS:
         return None, None
     try:
@@ -463,17 +468,20 @@ def render_figure5(table_path, manifest_path, output_dir, *, highlight_intervals
     plot(primary, selected, render_config, temporary_figure, track_rows=primary,
          track_intervals=tracks or {}, minimum_bin_count=10)
     _replace_with_retry(temporary_figure, figure)
+    pdf = output / "figure5.pdf"
+    _replace_with_retry(output / "figure5.partial.pdf", pdf)
     _atomic_json(output / "render_manifest.json", {"status": "complete", "render_method": RENDER_METHOD,
         "render_identity": _json_hash({"method": RENDER_METHOD, "highlights": highlight_intervals,
-                                       "config": asdict(render_config)}),
+                                       "config": asdict(render_config), "style_sha256": sha(Path(__file__).with_name("style.py")), "export_sha256": sha(Path(__file__).with_name("figure_export.py"))}),
         "render_config": asdict(render_config),
         "calculation_manifest_sha256": sha(manifest_path), "figure_sha256": sha(figure),
+        "pdf_sha256": sha(pdf), "export_width_inches": 7.2,
         "counts": {"initial": len(rows), "cleaned": len(primary), "alfvenic": len(selected)}})
     return figure
 
 
-def generate_figure5(*, intervals: Sequence[Figure5Interval], data_dir="data", work_dir="work/figure5",
-                     output_dir="output/figure5_custom", offline=True, resume=True,
+def generate_figure5(*, intervals: Sequence[Figure5Interval], data_dir="data", work_dir="work/regression",
+                     output_dir="output/regression_custom", offline=True, resume=True,
                      settings: Figure5Settings = DEFAULT_SETTINGS, highlight_intervals=None,
                      use_verified_promotion_cache: bool = True) -> Figure5Result:
     """Calculate and render Figure 5 populations for arbitrary labeled intervals."""
@@ -504,6 +512,8 @@ def generate_figure5(*, intervals: Sequence[Figure5Interval], data_dir="data", w
         "alfvenic": sum(_bool(row["passes_abs_sigma_c_primary_qtn"]) for row in all_rows)}
     manifest_path = output / "method_manifest.json"
     manifest = {"status": "complete", "method": METHOD, "scientific_settings": asdict(settings),
+        "energy_quartile_method": ENERGY_QUARTILE_METHOD,
+        "synthetic_power_law_benchmark": synthetic_power_law_metrics(),
         "scientific_identities": identities, "intervals": [{"label": a, "start": iso_z(b), "end": iso_z(c)} for a,b,c in validated],
         "rows": len(all_rows), "combined_table": str(combined), "combined_table_sha256": sha(combined),
         "population_counts": counts, "qtn_condition": "eta_QTN > 50% (strict, configurable threshold)",

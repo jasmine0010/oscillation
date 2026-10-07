@@ -28,10 +28,9 @@ def draw_scalogram_panel(fig,ad,cfg,wl,series,t,stats,*,x0,x1,s0,s1,period_max,c
                 ha='center',va='center',transform=ad.transAxes,fontsize=10)
     ad.set(yscale='log',ylim=(1,period_max),ylabel='Period [s]')
     ad.set_yticks([1,10,100,1000])
-    ad.yaxis.set_minor_locator(LogLocator(base=10,subs=np.arange(2,10)))
+    ad.yaxis.set_minor_locator(FixedLocator([]))
     ad.yaxis.set_minor_formatter(NullFormatter())
-    # Selected four-hour COI overlay, expressed as plotted Fourier period.
-    # The author's averaging compares scale with PyCWT's period-valued coi.
+    # CoI belongs to the transform actually displayed, in Fourier-period units.
     mother=pycwt.Morlet(6)
     coi_hours=wl['hours'] if wl is not None else np.linspace(x0,x1,1000)
     actual_coi=wl is not None and 'actual_coi_period_s' in wl
@@ -44,12 +43,10 @@ def draw_scalogram_panel(fig,ad,cfg,wl,series,t,stats,*,x0,x1,s0,s1,period_max,c
         ad.fill_between(coi_hours,np.minimum(boundary,period_max),period_max,color='.2',alpha=.22,lw=0,zorder=3)
         inside=np.ones(len(coi_hours),bool) if actual_coi else (coi_hours>=s0)&(coi_hours<=s1)
         ad.plot(coi_hours[inside],boundary[inside],'k--',alpha=.8,zorder=4)
-        if actual_coi:
-            for when in (s0,s1):ad.axvline(when,color='k',ls=':',zorder=7)
     if stats is not None:
         ad.axhline(stats['peak_period_s'],color='k',ls='--',alpha=.8,zorder=5)
         ad.axhline(stats['midpoint_period_s'],color='r',ls='--',alpha=.75,zorder=5)
-    ad.plot(t,series['contamination_period'],color='C2',ls='--',alpha=.8,zorder=5)
+    ad.plot(t,series['contamination_period'],color='#b5e2b5',ls='--',alpha=1,zorder=5)
     box=ad.get_position()
     cbax=fig.add_axes([box.x1+.006,box.y0,.010,box.height])
     color_ticks=video['limits']['wavelet_ticks'] if video else ([20000,40000,60000,80000] if cfg.paper_limits else
@@ -67,7 +64,7 @@ def draw_scalogram_panel(fig,ad,cfg,wl,series,t,stats,*,x0,x1,s0,s1,period_max,c
 
 
 def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,video=None,save=True,review_overlay=None):
-    from .style import RC, DPI, THIN_LINE_WIDTH, apply_style, interval_title
+    from .style import RC, DPI, LABEL_SIZE, THIN_LINE_WIDTH, COLORBAR_TITLE_PAD, apply_style, interval_title
     plt.rcParams.update(RC)
     ROOT=cfg.output_dir
     x0,x1,s0,s1=[float(cfg.hours(t)) for t in [cfg.context_start,cfg.context_end,cfg.start,cfg.end]]
@@ -123,6 +120,8 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
                         limits=video['limits'] if video else None)
     # c,d are taller than e-h, matching the paper's relative row heights.
     left,rwidth,bottom,top=7.70,8.15,.75,11.575
+    if video is not None:
+        left, rwidth = 7.55, 8.30
     gap=.14
     unit=(top-bottom-5*gap)/6.5
     heights=np.array([1.25,1.25,1,1,1,1])*unit
@@ -131,9 +130,11 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
         y-=h
         ax=fig.add_axes(rect(left,y,rwidth,h),sharex=axes[0] if axes else None)
         ax.set_xlim(x0,x1)
-        ax.axvspan(s0,s1,facecolor='pink',edgecolor='pink',alpha=.065)
-        ax.tick_params(which='major',length=3,width=.7,pad=2,labelbottom=panel=='h')
-        ax.tick_params(which='minor',length=1.5,width=.5)
+        ax.axvspan(s0,s1,facecolor='tab:red',edgecolor='tab:red',alpha=.05 if video else .09)
+        ax.tick_params(which='major',length=3,pad=2,labelbottom=panel=='h')
+        ax.tick_params(which='minor',length=1.5)
+        if panel != 'h':
+            ax.tick_params(axis='x', which='both', bottom=False, top=False)
         ax.text(.988,.94,f'({panel})',transform=ax.transAxes,ha='right',va='top',fontsize=16,zorder=15)
         ax.xaxis.set_major_locator(FixedLocator(major_ticks))
         ax.xaxis.set_minor_locator(FixedLocator(minor_ticks))
@@ -146,12 +147,13 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
         ac.plot(th,half[:,i],color=color,lw=THIN_LINE_WIDTH,alpha=.48)
     ac.plot(th,np.linalg.norm(half,axis=1),color='black',alpha=.8)
     from matplotlib.lines import Line2D
-    ac.legend([Line2D([],[],color=c,alpha=a) for c,a in [('k',.8),('C0',.5),('C1',.5),('C2',.5)]],
+    magnetic_legend = ac.legend([Line2D([],[],color=c,alpha=a) for c,a in [('k',.8),('C0',.5),('C1',.5),('C2',.5)]],
                [r'$|B|$',r'$B_r$',r'$B_t$',r'$B_n$'],ncol=4,frameon=False,loc='lower left',
-               bbox_to_anchor=(0,1.005))
+               bbox_to_anchor=(0,1))
+    magnetic_legend._outside_plot = True
     ac.set_ylabel('B [nT]'); ac.set_ylim(-800,850); ac.set_yticks([-500,0,500])
     title=interval_title(cfg.label,cfg.start,cfg.end)
-    ac.set_title(title,loc='left',fontsize=8.65,pad=14)
+    ac.set_title(title,loc='left',fontsize=8.65,pad=COLORBAR_TITLE_PAD)
     mesh=draw_scalogram_panel(fig,ad,cfg,wl,series,t,stats,x0=x0,x1=x1,s0=s0,s1=s1,
                              period_max=period_max,color_max=color_max,video=video,meta=meta,
                              color_record=color_record if video else None)
@@ -167,16 +169,16 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
     ag.plot(t,series['ne'],color='k',alpha=.85)
     ag.set(ylim=(1000,6500),ylabel=r'$N_{p,QTN}$ [cm$^{-3}$]'); ag.set_yticks([2000,4000,6000])
     bg=ag.twinx(); bg.plot(t,series['longitude'],color='C1',alpha=.7)
-    bg.set(ylim=(144,174),ylabel='Carrington\nLongitude\n[deg]'); bg.set_yticks([150,160,170])
+    bg.set(ylim=(144,174),ylabel='Carrington\nLongitude [deg]'); bg.set_yticks([150,160,170])
     ah.plot(t,series['tau'],color='red',alpha=.65)
     ah.set(yscale='log',ylim=(2.8,30),ylabel=r'$\tau_{adv}$ [Hr]')
     ah.set_yticks([3,5,10,20]); ah.yaxis.set_major_formatter(FuncFormatter(lambda v,p:f'{v:g}'))
     ah.yaxis.set_minor_locator(LogLocator(base=10,subs=np.arange(2,10))); ah.yaxis.set_minor_formatter(NullFormatter())
     bh=ah.twinx(); bh.plot(t,series['R'],color='k',alpha=.85)
-    bh.set(ylim=(11.45,13.25),ylabel='Heliocentric\nDistance\n[$R_\\odot$]'); bh.set_yticks([11.5,12,12.5,13])
+    bh.set(ylim=(11.45,13.25),ylabel='Heliocentric\nDistance [$R_\\odot$]'); bh.set_yticks([11.5,12,12.5,13])
     for twin in [bf,bg,bh]:
-        twin.tick_params(which='major',length=3,width=.7,pad=2)
-        twin.tick_params(which='minor',length=1.5,width=.5)
+        twin.tick_params(which='major',length=3,pad=2)
+        twin.tick_params(which='minor',length=1.5)
         twin.yaxis.label.set_size(11)
     if video:
         limits=video['limits']
@@ -189,10 +191,6 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
         ad.yaxis.set_major_locator(FixedLocator(limits['period_ticks']))
         peri=video.get('perihelion_time')
         if peri is not None:
-            when=float(cfg.hours(peri))
-            if x0<=when<=x1:
-                for axis in axes:
-                    axis.axvline(when,color='#7b3294',ls=':',alpha=.8,zorder=6)
             position=archive.positions(np.array([peri]))[0]
             axa.scatter(position[0],position[1],marker='D',s=25,color='#7b3294',zorder=9)
             old=axa.get_legend()
@@ -228,12 +226,17 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
     meta['scalogram']={'CWT_window_hours':float(x1-x0),'Morlet_omega0':6,'dj':1/12,
                        'power_definition':'2*dt*frequency*sum(abs(W_RTN)**2)',
                        'display_time_average_seconds':2,'selected_interval_COI_hours':cfg.duration_seconds/3600,
-                       'note':'Context CWT includes padding; spectrum (b) independently transforms the selected interval.'}
+                       'coi':'Selected-window boundary overlay, matching evolution; context CWT remains continuous',
+                       'note':'Displayed CoI uses selected-window limits rather than the larger context transform limits. PSD calculation is unchanged.'}
     if wl is not None and 'actual_coi_period_s' in wl:
         meta['scalogram'].pop('selected_interval_COI_hours')
-        meta['scalogram'].update(coi='actual padded-transform Fourier-period CoI',
-            support_period_s=wl['analysis_period_range_s'],
-            note='PSD averages only fixed-interval coefficients from this padded CWT; FFT uses fixed interval only.')
+        if wl.get('independent_display', False):
+            meta['scalogram'].update(coi='actual display-context Fourier-period CoI; separate at gaps',
+                note='Display CWT uses half-interval context on each side; PSD retains its original numerical padding and selected coefficients.')
+        else:
+            meta['scalogram'].update(coi='actual padded-transform Fourier-period CoI',
+                support_period_s=wl['analysis_period_range_s'],
+                note='PSD averages only fixed-interval coefficients from this padded CWT; FFT uses fixed interval only.')
     meta['sources']=list(archive.sources.values())
     meta['start_utc']=str(cfg.start); meta['end_utc_exclusive']=str(cfg.end)
     meta['beta_convention']=cfg.beta_convention
@@ -249,6 +252,14 @@ def plot_figure(cfg,archive,series,half,meta,wl,*,spectrum=None,trajectory=None,
         meta['packet_outlines_visible']=bool(review_overlay.get('show_outlines',False))
         meta['detection_overlay']='Connected islands from the fixed search-context normalization; synopsis colors and transform context may differ.'
     apply_style(fig)
+    if video is not None:
+        from .style import apply_evolution_style
+        apply_evolution_style(fig)
+    legend_top = ac.get_legend().get_window_extent(fig.canvas.get_renderer()).y1
+    title_y = ac.transAxes.inverted().transform((0, legend_top))[1]
+    ac.set_title(title, loc='left', y=title_y,
+                 fontsize=ac._left_title.get_fontsize(),
+                 pad=getattr(fig, '_evolution_title_pad', COLORBAR_TITLE_PAD)).set_verticalalignment('bottom')
     if not save:
         return fig
     (ROOT/'figure1_provenance.json').write_text(json.dumps(meta,indent=2))
